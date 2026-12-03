@@ -128,6 +128,11 @@ class Batch(Base):
     skipped_files: Mapped[list[dict[str, str]]] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")
     )
+    # Candidate generation: how many of the n(n-1)/2 pairs were actually scored.
+    pairs_possible: Mapped[int | None]
+    pairs_checked: Mapped[int | None]
+    pairs_from_fingerprints: Mapped[int | None]
+    pairs_from_neighbours: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -188,6 +193,8 @@ class SubmissionEmbedding(Base):
     submission_id: Mapped[int] = mapped_column(
         _fk("submissions.id"), primary_key=True, autoincrement=False
     )
+    # Denormalised so nearest-neighbour search filters on the indexed table itself.
+    batch_id: Mapped[int] = mapped_column(_fk("batches.id"))
     vector: Mapped[Any] = mapped_column(Vector(EMBEDDING_DIM))
 
 

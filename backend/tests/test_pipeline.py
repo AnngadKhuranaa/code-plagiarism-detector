@@ -3,12 +3,21 @@
 from collections import defaultdict
 from itertools import combinations
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from core.config import get_settings
 from core.db import get_engine
-from core.models import AstProfile, Fingerprint, PairResult, Submission, SubmissionFile
+from core.models import (
+    AstProfile,
+    Fingerprint,
+    PairResult,
+    Submission,
+    SubmissionEmbedding,
+    SubmissionFile,
+)
 from jobs.candidates import CandidatePair, fingerprint_candidates
 from jobs.pipeline import run_pipeline
 from tests.conftest import ZipBuilder
@@ -39,12 +48,14 @@ def run_batch(client: TestClient, make_zip: ZipBuilder, starter: str | None) -> 
     return batch_id
 
 
-def pairs(session: Session) -> dict[tuple[str, str], float]:
+def results(session: Session) -> dict[tuple[str, str], PairResult]:
     keys = dict(session.execute(select(Submission.id, Submission.student_key)).all())
-    return {
-        (keys[p.sub_a], keys[p.sub_b]): p.winnow_score
-        for p in session.scalars(select(PairResult)).all()
-    }
+    return {(keys[p.sub_a], keys[p.sub_b]): p for p in session.scalars(select(PairResult)).all()}
+
+
+def pairs(session: Session) -> dict[tuple[str, str], float]:
+    """Winnow score of every pair that shares substantial copied text."""
+    return {key: p.winnow_score for key, p in results(session).items() if p.winnow_score >= 0.5}
 
 
 def test_pipeline_finds_copies_and_ignores_starter_code(
@@ -56,13 +67,22 @@ def test_pipeline_finds_copies_and_ignores_starter_code(
     batch = client.get(f"/api/batches/{batch_id}").json()
     assert batch["status"] == "COMPARING"
     assert batch["progress"] == 90
-    assert "1 candidate pairs of 15 possible (14 skipped)" in batch["stage_message"]
+    # K = 10 neighbours each covers all 15 pairs of 6 students; only one shares fingerprints.
+    assert batch["pairs"] == {
+        "possible": 15,
+        "checked": 15,
+        "skipped": 0,
+        "from_fingerprints": 1,
+        "from_neighbours": 15,
+    }
+    assert "Scored 15 of 15 possible pairs (0 skipped)" in batch["stage_message"]
 
     with Session(get_engine()) as session:
         assert pairs(session) == {("alice", "bob"): 1.0}
-        result = session.scalars(select(PairResult)).one()
+        result = results(session)[("alice", "bob")]
         assert result.ast_score == 1.0
-        assert result.embed_score is None and result.final_score is None
+        assert result.embed_score is not None and result.embed_score > 0.9
+        assert result.final_score is None
         assert not result.flagged
         # The renamed copy matches as one whole-file region (its line 1 is a comment).
         assert result.matched_regions == [
@@ -95,6 +115,7 @@ def test_starter_pair_is_a_candidate_without_exclusion(
 
     with Session(get_engine()) as session:
         assert set(pairs(session)) == {("alice", "bob"), ("dave", "erin")}
+        assert session.scalars(select(SubmissionEmbedding.submission_id)).all()
 
 
 def test_fingerprint_rows_point_at_real_lines(new_client: NewClient, make_zip: ZipBuilder) -> None:
@@ -147,3 +168,49 @@ def test_rerun_replaces_results(new_client: NewClient, make_zip: ZipBuilder) -> 
     run_pipeline(batch_id)
 
     assert snapshot() == first
+
+
+# Ten statements of different shapes. Shuffling them leaves no run of k = 12 tokens in
+# common, so winnowing cannot see the copy, but the fake embedder (a bag of words)
+# sees the same code.
+STATEMENTS = [
+    "a = b + 1",
+    "c = d * 2 - e",
+    "f = g(h, 3)",
+    "i = [j for j in range(4)]",
+    "k = l[m] if n else 5",
+    "o = {p: 6}",
+    "q = r.s(t)",
+    "u = not v or w",
+    "x = (y, z, 7)",
+    "aa = bb ** 8",
+]
+SHUFFLED = [STATEMENTS[i] for i in (5, 0, 8, 3, 9, 1, 6, 2, 7, 4)]
+
+
+def test_neighbours_find_pairs_that_fingerprints_miss(
+    new_client: NewClient, make_zip: ZipBuilder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DOPPEL_CANDIDATE_TOP_K_NEIGHBOURS", "1")
+    get_settings.cache_clear()
+    client = new_client("a@example.com")
+    _, assignment_id = make_assignment(client)
+    files = {
+        "alice/grades.py": ORIGINAL_PY,
+        "carol/solution.py": UNRELATED_PY,
+        "gina/calc.py": "\n".join(STATEMENTS) + "\n",
+        "hugo/calc.py": "\n".join(SHUFFLED) + "\n",
+    }
+    batch_id = upload(client, assignment_id, make_zip(dict(files)))
+
+    run_pipeline(batch_id)
+
+    stats = client.get(f"/api/batches/{batch_id}").json()["pairs"]
+    assert stats["possible"] == 6
+    assert stats["from_fingerprints"] == 0
+    assert stats["checked"] == stats["from_neighbours"] < 6
+    with Session(get_engine()) as session:
+        found = results(session)[("gina", "hugo")]
+        assert found.winnow_score < 0.5
+        assert found.embed_score is not None and found.embed_score > 0.9
+        assert found.ast_score is not None

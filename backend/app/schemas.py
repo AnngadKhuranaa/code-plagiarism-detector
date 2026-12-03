@@ -161,9 +161,20 @@ class BatchOut(Response):
     finished_at: datetime | None
 
 
+class PairStats(BaseModel):
+    """How many of the n(n-1)/2 possible pairs candidate generation let through."""
+
+    possible: int
+    checked: int
+    skipped: int
+    from_fingerprints: int
+    from_neighbours: int
+
+
 class BatchDetail(BatchOut):
     submission_count: int
     skipped_files: list[SkippedFileOut]
+    pairs: PairStats | None  # null until the Compare stage has run
 
 
 class ProgressEvent(Response):

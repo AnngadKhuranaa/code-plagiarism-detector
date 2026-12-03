@@ -1,4 +1,4 @@
-"""Batch pipeline (SPEC 7): Extract, Parse (+ AST profiles), Fingerprint and Compare so far.
+"""Batch pipeline (SPEC 7): Extract, Parse (+ AST), Fingerprint, Embed and Compare so far.
 
 Every stage replaces its own output, so the whole run is idempotent: a redelivered
 task simply rebuilds the batch from the stored upload.
@@ -10,10 +10,11 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, func, insert, select
+import numpy as np
+from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
-from core.config import Settings, get_settings
+from core.config import EMBEDDING_DIM, Settings, get_settings
 from core.db import get_engine
 from core.models import (
     Assignment,
@@ -25,16 +26,25 @@ from core.models import (
     Language,
     PairResult,
     Submission,
+    SubmissionEmbedding,
     SubmissionFile,
 )
 from core.storage import get_storage
 from detection.ast_profile import SubtreeProfile, build_profile, matched_subtrees
+from detection.candidates import union_candidates
+from detection.embeddings import Embedder, Vector, chunk_source, embed_score, embed_submission
 from detection.extract import ArchiveRejected, ExtractLimits, ExtractResult, extract_submissions
 from detection.normalize import SourceLanguage, normalize, normalize_tree, parse_source
 from detection.scoring import ast_score, winnow_score
-from detection.starter import exclude_starter, starter_hashes, starter_subtree_hashes
+from detection.starter import (
+    exclude_starter,
+    starter_chunk_texts,
+    starter_hashes,
+    starter_subtree_hashes,
+)
 from detection.winnow import winnow
-from jobs.candidates import fingerprint_candidates
+from jobs.candidates import fingerprint_candidates, neighbour_candidates
+from jobs.embedder import get_embedder
 
 logger = logging.getLogger(__name__)
 
@@ -313,14 +323,105 @@ def _load_profiles(session: Session, batch_id: int) -> dict[int, SubtreeProfile]
     return {sid: SubtreeProfile.from_json(locations) for sid, locations in session.execute(query)}
 
 
-def _compare_stage(session: Session, batch_id: int, settings: Settings) -> None:
-    """Stages 7 and 8 so far: fingerprint candidates, their winnow_score and ast_score."""
-    _report(session, batch_id, BatchStatus.COMPARING, "Finding candidate pairs")
-    candidates = fingerprint_candidates(
-        session, batch_id, settings.candidate_min_shared_fingerprints
+def _embed_stage(
+    session: Session,
+    batch_id: int,
+    language: SourceLanguage,
+    starter_code: str | None,
+    settings: Settings,
+    embedder: Embedder | None,
+) -> None:
+    """Stage 6: one pooled UniXcoder vector per submission, stored in pgvector."""
+    ids = _submission_ids(session, batch_id)
+    every = _progress_every(len(ids), settings)
+    _report(session, batch_id, BatchStatus.EMBEDDING, "Loading the embedding model")
+    model = embedder or get_embedder(settings)  # cached: loads once per worker process
+    if model.dim != EMBEDDING_DIM:
+        raise RuntimeError(
+            f"Embedding model has {model.dim} dimensions, schema has {EMBEDDING_DIM}"
+        )
+    min_tokens = settings.embed_min_chunk_tokens
+    canonical = settings.embed_canonical_names
+    excluded = starter_chunk_texts(starter_code, language, min_tokens, canonical)
+    _report(session, batch_id, BatchStatus.EMBEDDING, f"Embedding {len(ids)} submissions")
+    session.execute(delete(SubmissionEmbedding).where(SubmissionEmbedding.batch_id == batch_id))
+    stored = 0
+    for done, submission_id in enumerate(ids, start=1):
+        chunks = [
+            chunk
+            for file in _files(session, submission_id)
+            for chunk in chunk_source(
+                parse_source(file.content, language), file.content, language, min_tokens, canonical
+            )
+            if chunk.text not in excluded
+        ]
+        vector = embed_submission(chunks, model)
+        if vector is not None:
+            session.add(
+                SubmissionEmbedding(
+                    submission_id=submission_id, batch_id=batch_id, vector=vector.astype(np.float32)
+                )
+            )
+            stored += 1
+        if done % every == 0:
+            session.commit()
+            _report(
+                session, batch_id, BatchStatus.EMBEDDING, "Embedding submissions", done / len(ids)
+            )
+    session.commit()
+    _report(session, batch_id, BatchStatus.EMBEDDING, f"Embedded {stored} submissions", 1.0)
+
+
+def _hash_sets(session: Session, batch_id: int, ids: set[int]) -> dict[int, set[int]]:
+    query = (
+        select(Fingerprint.submission_id, Fingerprint.hash)
+        .distinct()
+        .where(Fingerprint.batch_id == batch_id, Fingerprint.submission_id.in_(ids))
     )
+    hashes: dict[int, set[int]] = {i: set() for i in ids}
+    for submission_id, value in session.execute(query):
+        hashes[submission_id].add(value)
+    return hashes
+
+
+def _load_vectors(session: Session, batch_id: int) -> dict[int, Vector]:
+    query = select(SubmissionEmbedding.submission_id, SubmissionEmbedding.vector).where(
+        SubmissionEmbedding.batch_id == batch_id
+    )
+    return {sid: np.asarray(vector, dtype=np.float64) for sid, vector in session.execute(query)}
+
+
+def _compare_stage(session: Session, batch_id: int, settings: Settings) -> None:
+    """Stages 7 and 8 so far: candidate pairs from both generators, and three scores."""
+    _report(session, batch_id, BatchStatus.COMPARING, "Finding candidate pairs")
+    by_fingerprints = {
+        (p.sub_a, p.sub_b): p
+        for p in fingerprint_candidates(
+            session, batch_id, settings.candidate_min_shared_fingerprints
+        )
+    }
+    by_neighbours = neighbour_candidates(
+        session, batch_id, settings.candidate_top_k_neighbours, settings.ann_ef_search
+    )
+    candidates = union_candidates(by_fingerprints, by_neighbours)
+
+    # Pairs found only by embeddings share fewer than M fingerprints; count them here.
+    needed = {s for pair in candidates if pair not in by_fingerprints for s in pair}
+    hashes = _hash_sets(session, batch_id, needed)
     profiles = _load_profiles(session, batch_id)
+    vectors = _load_vectors(session, batch_id)
     empty = SubtreeProfile()
+
+    def winnow(pair: tuple[int, int]) -> float:
+        if found := by_fingerprints.get(pair):
+            return winnow_score(found.shared, found.fingerprints_a, found.fingerprints_b)
+        a, b = hashes[pair[0]], hashes[pair[1]]
+        return winnow_score(len(a & b), len(a), len(b))
+
+    def embedding(pair: tuple[int, int]) -> float | None:
+        a, b = vectors.get(pair[0]), vectors.get(pair[1])
+        return None if a is None or b is None else embed_score(a, b)
+
     session.execute(delete(PairResult).where(PairResult.batch_id == batch_id))
     if candidates:
         session.execute(
@@ -328,41 +429,46 @@ def _compare_stage(session: Session, batch_id: int, settings: Settings) -> None:
             [
                 {
                     "batch_id": batch_id,
-                    "sub_a": pair.sub_a,
-                    "sub_b": pair.sub_b,
-                    "winnow_score": winnow_score(
-                        pair.shared, pair.fingerprints_a, pair.fingerprints_b
-                    ),
-                    "ast_score": ast_score(
-                        profiles.get(pair.sub_a, empty), profiles.get(pair.sub_b, empty)
-                    ),
+                    "sub_a": a,
+                    "sub_b": b,
+                    "winnow_score": winnow((a, b)),
+                    "ast_score": ast_score(profiles.get(a, empty), profiles.get(b, empty)),
+                    "embed_score": embedding((a, b)),
                     "flagged": False,
-                    "matched_regions": _ast_regions(
-                        profiles.get(pair.sub_a, empty), profiles.get(pair.sub_b, empty)
-                    ),
+                    "matched_regions": _ast_regions(profiles.get(a, empty), profiles.get(b, empty)),
                     "explanation": "",
                 }
-                for pair in candidates
+                for a, b in candidates
             ],
         )
-    count = session.scalar(
-        select(func.count()).select_from(Submission).where(Submission.batch_id == batch_id)
-    )
-    n = count or 0
-    possible = n * (n - 1) // 2
+
+    n = len(_submission_ids(session, batch_id))
+    batch = _lock_batch(session, batch_id)
+    if batch is None:
+        raise _BatchGone
+    batch.pairs_possible = n * (n - 1) // 2
+    batch.pairs_checked = len(candidates)
+    batch.pairs_from_fingerprints = sum(s.fingerprints for s in candidates.values())
+    batch.pairs_from_neighbours = sum(s.neighbours for s in candidates.values())
     session.commit()
     _report(
         session,
         batch_id,
         BatchStatus.COMPARING,
-        f"Scored {len(candidates)} candidate pairs of {possible} possible "
-        f"({possible - len(candidates)} skipped). Later stages are not implemented yet.",
+        f"Scored {batch.pairs_checked} of {batch.pairs_possible} possible pairs "
+        f"({batch.pairs_possible - batch.pairs_checked} skipped): "
+        f"{batch.pairs_from_fingerprints} from shared fingerprints, "
+        f"{batch.pairs_from_neighbours} from nearest neighbours. "
+        "Later stages are not implemented yet.",
         1.0,
     )
 
 
-def run_pipeline(batch_id: int) -> None:
-    """Process one batch. Safe to run again: results are replaced, never appended."""
+def run_pipeline(batch_id: int, embedder: Embedder | None = None) -> None:
+    """Process one batch. Safe to run again: results are replaced, never appended.
+
+    ``embedder`` overrides the configured model (tests use a fake one).
+    """
     settings = get_settings()
     with Session(get_engine()) as session:
         try:
@@ -374,6 +480,7 @@ def run_pipeline(batch_id: int) -> None:
             starter_code = assignment.starter_code
             _parse_stage(session, batch_id, language, starter_code, settings)
             _fingerprint_stage(session, batch_id, language, starter_code, settings)
+            _embed_stage(session, batch_id, language, starter_code, settings, embedder)
             _compare_stage(session, batch_id, settings)
         except _BatchGone:
             session.rollback()

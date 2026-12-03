@@ -3,9 +3,10 @@
 Code plagiarism detector for programming assignments. See [SPEC.md](SPEC.md) for scope and design.
 
 **Status:** accounts, courses, assignments, zip upload, and the Extract, Parse (with AST
-profiles), Fingerprint (winnowing with starter-code exclusion) and Compare stages, which
-produce `winnow_score` and `ast_score`. Embeddings, fusion and clusters are not implemented
-yet, so a processed batch stops at `COMPARING` (90%).
+profiles), Fingerprint (winnowing with starter-code exclusion), Embed (UniXcoder on CPU) and
+Compare stages. Candidate pairs come from shared fingerprints plus each submission's K
+nearest neighbours; each gets `winnow_score`, `ast_score` and `embed_score`. Fusion and
+clusters are not implemented yet, so a processed batch stops at `COMPARING` (90%).
 
 ## Requirements
 
@@ -29,6 +30,14 @@ cd ..
 cd web && npm install && cd ..
 ```
 
+Download the embedding model once (about 500 MB, into the Hugging Face cache). Only model
+weights are downloaded; no student code leaves the machine. Afterwards you can set
+`DOPPEL_EMBED_LOCAL_FILES_ONLY=true` so workers never contact the Hub:
+
+```sh
+cd backend && python -m jobs.embedder && cd ..
+```
+
 ## Run
 
 Infrastructure (Postgres + pgvector on port 5440, Redis on 6390, both bound to localhost):
@@ -42,10 +51,13 @@ Database migrations, API and worker (each in `backend/` with the venv active):
 ```sh
 alembic upgrade head
 uvicorn app.main:app --reload          # http://127.0.0.1:8000/healthz
-celery -A jobs.celery_app worker -l info
+celery -A jobs.celery_app worker -l info --concurrency 1
 ```
 
 If port 8000 is taken, add `--port 8001` to the uvicorn command.
+
+Each worker process loads its own copy of the model (about 0.5 GB of RAM), so keep worker
+concurrency low.
 
 Web:
 
@@ -77,6 +89,9 @@ curl -b jar $API/batches/1                # submission count and skipped files
 ```
 
 ## Checks
+
+Tests use a fake embedder. To also run the real-model tests: `DOPPEL_TEST_REAL_MODEL=1 pytest
+tests/test_unixcoder.py`.
 
 Database tests use a throwaway `doppel_test` database on the compose PostgreSQL and are
 skipped if it is not running.

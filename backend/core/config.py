@@ -86,15 +86,22 @@ class Settings(BaseSettings):
 
     # --- Embeddings (SPEC 7.6) ---
     embed_model_name: str = "microsoft/unixcoder-base"
+    # Pinned commit of the model repository; set to the new model's commit (or None
+    # for its latest) when changing embed_model_name.
+    embed_model_revision: str | None = "5604afdc964f6c53782a6813140ade5216b99006"
+    embed_local_files_only: bool = False  # true in production: never contact the Hub
+    embed_torch_threads: int = Field(0, ge=0)  # 0 = torch default
+    embed_min_chunk_tokens: int = Field(8, ge=1)
+    embed_canonical_names: bool = True  # rename student-chosen identifiers to v1, v2, ...
     embed_dim: int = Field(EMBEDDING_DIM, ge=EMBEDDING_DIM, le=EMBEDDING_DIM)
     embed_chunk_tokens: int = Field(512, gt=0, le=1024)
     embed_chunk_overlap_tokens: int = Field(64, ge=0)
     embed_batch_size: int = Field(8, gt=0)
-    embed_per_function: bool = False
 
     # --- Candidate generation (SPEC 7.7) ---
     candidate_min_shared_fingerprints: int = Field(5, ge=1)  # M
     candidate_top_k_neighbours: int = Field(10, ge=1)  # K
+    ann_ef_search: int = Field(100, ge=1)  # HNSW search breadth; raised to K if lower
 
     # --- Scoring and fusion (SPEC 7.8) ---
     fusion_method: Literal["weighted_max", "logistic"] = "weighted_max"

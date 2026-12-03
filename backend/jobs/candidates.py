@@ -45,6 +45,41 @@ class CandidatePair:
     fingerprints_b: int
 
 
+# For every submission, its K nearest neighbours in the same batch by cosine distance,
+# served by the HNSW index. The index covers all batches and the batch filter is
+# applied during the scan; iterative scanning (pgvector 0.8+) keeps searching until K
+# rows pass the filter instead of returning fewer when other batches crowd the
+# nearest candidates.
+_NEIGHBOURS_SQL = text(
+    """
+    SELECT e.submission_id, n.submission_id
+    FROM submission_embeddings AS e
+    CROSS JOIN LATERAL (
+        SELECT other.submission_id
+        FROM submission_embeddings AS other
+        WHERE other.batch_id = :batch_id AND other.submission_id <> e.submission_id
+        ORDER BY other.vector <=> e.vector
+        LIMIT :k
+    ) AS n
+    WHERE e.batch_id = :batch_id
+    """
+)
+
+
+def neighbour_candidates(
+    session: Session, batch_id: int, k: int, ef_search: int
+) -> list[tuple[int, int]]:
+    """Directed (submission, neighbour) pairs; may contain both (a, b) and (b, a)."""
+    # set_config(..., true) lasts until the end of the current transaction only.
+    session.execute(
+        text("SELECT set_config('hnsw.ef_search', :ef, true), "
+             "set_config('hnsw.iterative_scan', 'relaxed_order', true)"),
+        {"ef": str(max(ef_search, k))},
+    )  # fmt: skip
+    rows = session.execute(_NEIGHBOURS_SQL, {"batch_id": batch_id, "k": k})
+    return [(a, b) for a, b in rows]
+
+
 def fingerprint_candidates(session: Session, batch_id: int, min_shared: int) -> list[CandidatePair]:
     rows = session.execute(_CANDIDATES_SQL, {"batch_id": batch_id, "min_shared": min_shared})
     return [CandidatePair(*row) for row in rows]

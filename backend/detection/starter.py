@@ -9,6 +9,7 @@ starter's own winnowing passed over; only the full set catches all of them.
 from collections.abc import Iterable
 
 from detection.ast_profile import build_profile
+from detection.embeddings import chunk_source
 from detection.normalize import SourceLanguage, normalize, parse_source
 from detection.winnow import Fingerprint, kgram_hashes
 
@@ -38,3 +39,21 @@ def starter_subtree_hashes(
         return frozenset()
     tree = parse_source(starter_code, language)
     return frozenset(build_profile([("starter", tree)], language, min_nodes).occurrences)
+
+
+def starter_chunk_texts(
+    starter_code: str | None,
+    language: SourceLanguage,
+    min_tokens: int,
+    canonical_names: bool = True,
+) -> frozenset[str]:
+    """Normalised text of each starter-code chunk; identical student chunks are not embedded.
+
+    Template functions that every student keeps unchanged would otherwise pull all
+    submissions towards each other in embedding space.
+    """
+    if not starter_code or not starter_code.strip():
+        return frozenset()
+    tree = parse_source(starter_code, language)
+    chunks = chunk_source(tree, starter_code, language, min_tokens, canonical_names)
+    return frozenset(c.text for c in chunks)

@@ -21,6 +21,7 @@ from sqlalchemy.exc import OperationalError
 
 from core.config import get_settings
 from core.db import Base, get_engine
+from tests.fakes import FakeEmbedder
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -67,6 +68,14 @@ def test_database() -> Iterator[str]:
         os.environ["DOPPEL_DATABASE_URL"] = previous
     get_settings.cache_clear()
     get_engine.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def fake_embedder(monkeypatch: pytest.MonkeyPatch) -> FakeEmbedder:
+    """Never load the real model in tests (see test_unixcoder.py for that)."""
+    embedder = FakeEmbedder()
+    monkeypatch.setattr("jobs.pipeline.get_embedder", lambda settings: embedder)
+    return embedder
 
 
 @pytest.fixture

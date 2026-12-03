@@ -21,7 +21,7 @@ from app.deps import (
     current_user_id,
     owned_batch_query,
 )
-from app.schemas import BatchDetail, BatchOut, ProgressEvent
+from app.schemas import BatchDetail, BatchOut, PairStats, ProgressEvent
 from core.config import get_settings
 from core.db import get_engine
 from core.models import TERMINAL_STATUSES, Batch, BatchStatus, Submission
@@ -82,7 +82,20 @@ def get_batch(batch: OwnedBatch, session: SessionDep) -> BatchDetail:
             **BatchOut.model_validate(batch).model_dump(),
             "submission_count": count or 0,
             "skipped_files": batch.skipped_files,
+            "pairs": _pair_stats(batch),
         }
+    )
+
+
+def _pair_stats(batch: Batch) -> PairStats | None:
+    if batch.pairs_possible is None or batch.pairs_checked is None:
+        return None
+    return PairStats(
+        possible=batch.pairs_possible,
+        checked=batch.pairs_checked,
+        skipped=batch.pairs_possible - batch.pairs_checked,
+        from_fingerprints=batch.pairs_from_fingerprints or 0,
+        from_neighbours=batch.pairs_from_neighbours or 0,
     )
 
 
