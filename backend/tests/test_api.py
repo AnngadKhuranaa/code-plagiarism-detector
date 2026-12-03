@@ -20,12 +20,15 @@ from tests.conftest import BACKEND, ZipBuilder
 NewClient = Callable[[str], TestClient]
 
 
-def make_assignment(client: TestClient, language: str = "PYTHON") -> tuple[int, int]:
+def make_assignment(
+    client: TestClient, language: str = "PYTHON", starter_code: str | None = None
+) -> tuple[int, int]:
     course = client.post("/api/courses", json={"name": "DSA", "code": "CS1", "term": "Fall"})
     assert course.status_code == 201, course.text
     course_id = course.json()["id"]
     assignment = client.post(
-        f"/api/courses/{course_id}/assignments", json={"title": "Lab 1", "language": language}
+        f"/api/courses/{course_id}/assignments",
+        json={"title": "Lab 1", "language": language, "starter_code": starter_code},
     )
     assert assignment.status_code == 201, assignment.text
     return course_id, assignment.json()["id"]
@@ -201,8 +204,8 @@ def test_extract_stage_is_idempotent(new_client: NewClient, make_zip: ZipBuilder
     for _attempt in range(2):
         run_pipeline(batch_id)
         batch = client.get(f"/api/batches/{batch_id}").json()
-        assert batch["status"] == "EXTRACTING"
-        assert batch["progress"] == get_settings().progress_after_extract
+        assert batch["status"] == "COMPARING"  # the last stage implemented so far
+        assert batch["progress"] == 90
         assert batch["submission_count"] == 2
         assert [s["path"] for s in batch["skipped_files"]] == ["bob/b.txt"]
         assert (count(Submission), count(SubmissionFile)) == (2, 2)

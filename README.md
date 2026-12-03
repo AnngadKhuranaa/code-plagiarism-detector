@@ -2,8 +2,9 @@
 
 Code plagiarism detector for programming assignments. See [SPEC.md](SPEC.md) for scope and design.
 
-**Status:** instructor accounts, courses, assignments, zip upload and the Extract stage.
-Detection is not implemented yet, so a processed batch stays at `EXTRACTING`.
+**Status:** accounts, courses, assignments, zip upload, and the Extract, Parse, Fingerprint
+(winnowing with starter-code exclusion) and Compare stages. AST, embeddings, fusion and
+clusters are not implemented yet, so a processed batch stops at `COMPARING` (90%).
 
 ## Requirements
 

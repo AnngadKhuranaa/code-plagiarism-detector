@@ -212,9 +212,9 @@ class PairResult(Base):
     sub_a: Mapped[int] = mapped_column(_fk("submissions.id"), index=True)
     sub_b: Mapped[int] = mapped_column(_fk("submissions.id"), index=True)
     winnow_score: Mapped[float]
-    ast_score: Mapped[float]
-    embed_score: Mapped[float]
-    final_score: Mapped[float]
+    ast_score: Mapped[float | None]  # NULL until that stage has run
+    embed_score: Mapped[float | None]
+    final_score: Mapped[float | None]
     flagged: Mapped[bool] = mapped_column(default=False)
     matched_regions: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     explanation: Mapped[str] = mapped_column(Text, default="")

@@ -69,10 +69,13 @@ class Settings(BaseSettings):
     # --- Jobs and progress ---
     task_time_limit_seconds: int = Field(30 * 60, gt=0)
     publish_max_retries: int = Field(2, ge=0)
-    progress_after_extract: int = Field(15, ge=0, le=100)
+    progress_updates_per_stage: int = Field(20, ge=1)
     sse_poll_seconds: float = Field(1.0, gt=0)
     sse_heartbeat_seconds: float = Field(15.0, gt=0)
     sse_max_seconds: float = Field(10 * 60.0, gt=0)  # client reconnects afterwards
+
+    # --- Parsing (SPEC 7.2) ---
+    parse_error_report_limit: int = Field(20, ge=1)  # per file
 
     # --- Winnowing (SPEC 7.3, 7.4) ---
     winnow_k: int = Field(12, ge=1)
