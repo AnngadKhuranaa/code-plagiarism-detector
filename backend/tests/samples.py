@@ -333,3 +333,62 @@ STARTER_STUDENT_B = with_solution(
     return [list(reversed(column)) for column in zip(*matrix)]
 """
 )
+
+# ORIGINAL_PY with its functions in a different order.
+REORDERED_PY = "\n\n\n".join(ORIGINAL_PY.split("\n\n\n")[i] for i in (0, 3, 2, 4, 1, 5))
+
+REORDERED_CPP = """\
+#include <iostream>
+#include <vector>
+using namespace std;
+
+void quickSort(vector<int>& a, int low, int high);
+int partition(vector<int>& a, int low, int high);
+
+int main() {
+    int n;
+    cin >> n;
+    vector<int> a(n);
+    for (int i = 0; i < n; i++) cin >> a[i];
+    quickSort(a, 0, n - 1);
+    for (int x : a) cout << x << " ";
+    cout << endl;
+    return 0;
+}
+
+void quickSort(vector<int>& a, int low, int high) {
+    if (low < high) {
+        int p = partition(a, low, high);
+        quickSort(a, low, p - 1);
+        quickSort(a, p + 1, high);
+    }
+}
+
+int partition(vector<int>& a, int low, int high) {
+    int pivot = a[high];
+    int i = low - 1;
+    for (int j = low; j < high; j++) {
+        if (a[j] <= pivot) {
+            i++;
+            swap(a[i], a[j]);
+        }
+    }
+    swap(a[i + 1], a[high]);
+    return i + 1;
+}
+"""
+
+LOOP_STATEMENT = "        total += values[i] * weights[i]\n"
+CHANGED_STATEMENT = "        total = max(values[i], weights[i] - offset)\n"
+
+
+def loop_program(changed: int, size: int = 8) -> str:
+    """ORIGINAL_PY plus a loop of ``size`` statements, the first ``changed`` rewritten."""
+    body = CHANGED_STATEMENT * changed + LOOP_STATEMENT * (size - changed)
+    return ORIGINAL_PY + (
+        "\n\ndef weighted(values, weights, offset):\n"
+        "    total = 0\n"
+        "    for i in range(len(values)):\n"
+        f"{body}"
+        "    return total\n"
+    )

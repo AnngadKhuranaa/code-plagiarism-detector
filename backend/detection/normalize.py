@@ -16,7 +16,7 @@ from functools import lru_cache
 
 import tree_sitter_cpp
 import tree_sitter_python
-from tree_sitter import Language, Node, Parser
+from tree_sitter import Language, Node, Parser, Tree
 
 
 class SourceLanguage(StrEnum):
@@ -30,7 +30,7 @@ STR = "STR"
 INDENT = "INDENT"
 DEDENT = "DEDENT"
 
-_COMMENTS = frozenset({"comment"})
+COMMENTS = frozenset({"comment"})
 
 # Tokens that only separate statements, like the newlines that are already dropped.
 _SEPARATORS: dict[SourceLanguage, frozenset[str]] = {
@@ -104,9 +104,29 @@ def _line(node: Node) -> int:
     return node.start_point.row + 1
 
 
+def abstract_class(node_type: str, language: SourceLanguage) -> str | None:
+    """``ID``, ``LIT`` or ``STR`` for nodes whose spelling must be ignored, else None."""
+    if node_type in _IDENTIFIERS[language]:
+        return ID
+    if node_type in _LITERALS[language]:
+        return LIT
+    if node_type in _STRINGS[language]:
+        return STR
+    return None
+
+
+def parse_source(source: str, language: SourceLanguage) -> Tree:
+    """Parse once; the tree feeds both the token stream and the AST profile."""
+    return Parser(_language(language)).parse(source.encode("utf-8", "surrogatepass"))
+
+
 def normalize(source: str, language: SourceLanguage, max_errors: int = 20) -> NormalizedSource:
     """Token stream of ``source`` with identifiers and literals abstracted."""
-    tree = Parser(_language(language)).parse(source.encode("utf-8", "surrogatepass"))
+    return normalize_tree(parse_source(source, language), language, max_errors)
+
+
+def normalize_tree(tree: Tree, language: SourceLanguage, max_errors: int = 20) -> NormalizedSource:
+    """Token stream of an already parsed tree."""
     identifiers, literals = _IDENTIFIERS[language], _LITERALS[language]
     strings, blocks = _STRINGS[language], _BLOCKS[language]
     separators = _SEPARATORS[language]
@@ -129,7 +149,7 @@ def normalize(source: str, language: SourceLanguage, max_errors: int = 20) -> No
         if node.is_error:
             report(f"line {_line(node)}: syntax error")
             return True
-        if kind in _COMMENTS:
+        if kind in COMMENTS:
             return False
         if kind in strings:
             tokens.append(Token(STR, _line(node)))

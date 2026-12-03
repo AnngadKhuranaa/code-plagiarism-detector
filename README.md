@@ -2,9 +2,10 @@
 
 Code plagiarism detector for programming assignments. See [SPEC.md](SPEC.md) for scope and design.
 
-**Status:** accounts, courses, assignments, zip upload, and the Extract, Parse, Fingerprint
-(winnowing with starter-code exclusion) and Compare stages. AST, embeddings, fusion and
-clusters are not implemented yet, so a processed batch stops at `COMPARING` (90%).
+**Status:** accounts, courses, assignments, zip upload, and the Extract, Parse (with AST
+profiles), Fingerprint (winnowing with starter-code exclusion) and Compare stages, which
+produce `winnow_score` and `ast_score`. Embeddings, fusion and clusters are not implemented
+yet, so a processed batch stops at `COMPARING` (90%).
 
 ## Requirements
 

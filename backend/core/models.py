@@ -198,6 +198,10 @@ class AstProfile(Base):
         _fk("submissions.id"), primary_key=True, autoincrement=False
     )
     subtree_hashes: Mapped[dict[str, int]] = mapped_column(JSONB)  # hash -> occurrences
+    # hash -> [[file path, start line, end line, node count], ...] for region mapping
+    subtree_locations: Mapped[dict[str, list[list[Any]]]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
 
 
 class PairResult(Base):

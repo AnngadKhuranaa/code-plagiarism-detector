@@ -1,4 +1,4 @@
-"""Batch pipeline (SPEC 7): Extract, Parse, Fingerprint and Compare so far.
+"""Batch pipeline (SPEC 7): Extract, Parse (+ AST profiles), Fingerprint and Compare so far.
 
 Every stage replaces its own output, so the whole run is idempotent: a redelivered
 task simply rebuilds the batch from the stored upload.
@@ -8,6 +8,7 @@ import logging
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import Session
@@ -16,6 +17,7 @@ from core.config import Settings, get_settings
 from core.db import get_engine
 from core.models import (
     Assignment,
+    AstProfile,
     Batch,
     BatchStatus,
     Cluster,
@@ -26,10 +28,11 @@ from core.models import (
     SubmissionFile,
 )
 from core.storage import get_storage
+from detection.ast_profile import SubtreeProfile, build_profile, matched_subtrees
 from detection.extract import ArchiveRejected, ExtractLimits, ExtractResult, extract_submissions
-from detection.normalize import SourceLanguage, normalize
-from detection.scoring import winnow_score
-from detection.starter import exclude_starter, starter_hashes
+from detection.normalize import SourceLanguage, normalize, normalize_tree, parse_source
+from detection.scoring import ast_score, winnow_score
+from detection.starter import exclude_starter, starter_hashes, starter_subtree_hashes
 from detection.winnow import winnow
 from jobs.candidates import fingerprint_candidates
 
@@ -184,23 +187,39 @@ def _extract_stage(session: Session, batch_id: int, settings: Settings) -> bool:
 
 
 def _parse_stage(
-    session: Session, batch_id: int, language: SourceLanguage, settings: Settings
+    session: Session,
+    batch_id: int,
+    language: SourceLanguage,
+    starter_code: str | None,
+    settings: Settings,
 ) -> None:
-    """Stage 2: record which submissions parse cleanly.
+    """Stages 2 and 5: record parse errors and build each submission's AST profile.
 
-    Token streams are not kept: holding a whole batch's tokens would cost far more
-    memory than re-tokenising each submission in the next stage, which takes
-    milliseconds with tree-sitter.
+    Both come from the same parse. Token streams are not kept: holding a whole
+    batch's tokens would cost far more memory than re-tokenising each submission in
+    the next stage, which takes milliseconds with tree-sitter.
     """
+    min_nodes = settings.ast_min_subtree_nodes
+    excluded = starter_subtree_hashes(starter_code, language, min_nodes)
     ids = _submission_ids(session, batch_id)
     every = _progress_every(len(ids), settings)
     _report(session, batch_id, BatchStatus.PARSING, f"Parsing {len(ids)} submissions")
+    session.execute(delete(AstProfile).where(AstProfile.submission_id.in_(ids)))
     failed = 0
     for done, submission_id in enumerate(ids, start=1):
         errors: list[str] = []
+        trees = []
         for file in _files(session, submission_id):
-            parsed = normalize(file.content, language, settings.parse_error_report_limit)
+            tree = parse_source(file.content, language)
+            parsed = normalize_tree(tree, language, settings.parse_error_report_limit)
             errors.extend(f"{file.path}: {message}" for message in parsed.parse_errors)
+            trees.append((file.path, tree))
+        counts, locations = build_profile(trees, language, min_nodes, excluded).to_json()
+        session.add(
+            AstProfile(
+                submission_id=submission_id, subtree_hashes=counts, subtree_locations=locations
+            )
+        )
         submission = session.get_one(Submission, submission_id)
         submission.parse_ok = not errors
         submission.parse_errors = "\n".join(errors) or None
@@ -213,7 +232,8 @@ def _parse_stage(
         session,
         batch_id,
         BatchStatus.PARSING,
-        f"Parsed {len(ids)} submissions; {failed} with syntax errors (analysed anyway)",
+        f"Parsed {len(ids)} submissions and built AST profiles; "
+        f"{failed} with syntax errors (analysed anyway)",
         1.0,
     )
 
@@ -271,12 +291,36 @@ def _fingerprint_stage(
     )
 
 
+def _ast_regions(a: SubtreeProfile, b: SubtreeProfile) -> list[dict[str, Any]]:
+    return [
+        {
+            "file_a": m.file_a,
+            "lines_a": list(m.lines_a),
+            "file_b": m.file_b,
+            "lines_b": list(m.lines_b),
+            "detector": "ast",
+        }
+        for m in matched_subtrees(a, b)
+    ]
+
+
+def _load_profiles(session: Session, batch_id: int) -> dict[int, SubtreeProfile]:
+    query = (
+        select(AstProfile.submission_id, AstProfile.subtree_locations)
+        .join(Submission, Submission.id == AstProfile.submission_id)
+        .where(Submission.batch_id == batch_id)
+    )
+    return {sid: SubtreeProfile.from_json(locations) for sid, locations in session.execute(query)}
+
+
 def _compare_stage(session: Session, batch_id: int, settings: Settings) -> None:
-    """Stages 7 and 8, fingerprint part: candidate pairs and their winnow_score."""
+    """Stages 7 and 8 so far: fingerprint candidates, their winnow_score and ast_score."""
     _report(session, batch_id, BatchStatus.COMPARING, "Finding candidate pairs")
     candidates = fingerprint_candidates(
         session, batch_id, settings.candidate_min_shared_fingerprints
     )
+    profiles = _load_profiles(session, batch_id)
+    empty = SubtreeProfile()
     session.execute(delete(PairResult).where(PairResult.batch_id == batch_id))
     if candidates:
         session.execute(
@@ -289,8 +333,13 @@ def _compare_stage(session: Session, batch_id: int, settings: Settings) -> None:
                     "winnow_score": winnow_score(
                         pair.shared, pair.fingerprints_a, pair.fingerprints_b
                     ),
+                    "ast_score": ast_score(
+                        profiles.get(pair.sub_a, empty), profiles.get(pair.sub_b, empty)
+                    ),
                     "flagged": False,
-                    "matched_regions": [],
+                    "matched_regions": _ast_regions(
+                        profiles.get(pair.sub_a, empty), profiles.get(pair.sub_b, empty)
+                    ),
                     "explanation": "",
                 }
                 for pair in candidates
@@ -323,7 +372,7 @@ def run_pipeline(batch_id: int) -> None:
             assignment = session.get_one(Assignment, batch.assignment_id)
             language = SourceLanguage(assignment.language.value)
             starter_code = assignment.starter_code
-            _parse_stage(session, batch_id, language, settings)
+            _parse_stage(session, batch_id, language, starter_code, settings)
             _fingerprint_stage(session, batch_id, language, starter_code, settings)
             _compare_stage(session, batch_id, settings)
         except _BatchGone:

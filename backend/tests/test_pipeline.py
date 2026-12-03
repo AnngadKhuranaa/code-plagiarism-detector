@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.db import get_engine
-from core.models import Fingerprint, PairResult, Submission, SubmissionFile
+from core.models import AstProfile, Fingerprint, PairResult, Submission, SubmissionFile
 from jobs.candidates import CandidatePair, fingerprint_candidates
 from jobs.pipeline import run_pipeline
 from tests.conftest import ZipBuilder
@@ -61,8 +61,26 @@ def test_pipeline_finds_copies_and_ignores_starter_code(
     with Session(get_engine()) as session:
         assert pairs(session) == {("alice", "bob"): 1.0}
         result = session.scalars(select(PairResult)).one()
-        assert result.ast_score is None and result.final_score is None
+        assert result.ast_score == 1.0
+        assert result.embed_score is None and result.final_score is None
         assert not result.flagged
+        # The renamed copy matches as one whole-file region (its line 1 is a comment).
+        assert result.matched_regions == [
+            {
+                "file_a": "grades.py",
+                "lines_a": [1, ORIGINAL_PY.count("\n")],
+                "file_b": "main.py",
+                "lines_b": [1, RENAMED_PY.count("\n")],
+                "detector": "ast",
+            }
+        ]
+
+        profiles = session.scalars(select(AstProfile)).all()
+        assert len(profiles) == len(BATCH)
+        for stored in profiles:
+            assert sum(stored.subtree_hashes.values()) == sum(
+                len(places) for places in stored.subtree_locations.values()
+            )
 
         parsed = dict(session.execute(select(Submission.student_key, Submission.parse_ok)).all())
         assert parsed == {key.split("/")[0]: key != "frank/broken.py" for key in BATCH}
