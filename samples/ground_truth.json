@@ -1,0 +1,126 @@
+{
+  "python": {
+    "zip": "python_lab3.zip",
+    "language": "PYTHON",
+    "starter": "python/starter.py",
+    "submissions": 21,
+    "copies": [
+      {
+        "a": "aisha",
+        "b": "nadia",
+        "level": "L1",
+        "how": "whitespace, blank lines and comments"
+      },
+      {
+        "a": "ben",
+        "b": "omar",
+        "level": "L2",
+        "how": "every student-chosen identifier renamed"
+      },
+      {
+        "a": "chen",
+        "b": "priya",
+        "level": "L3",
+        "how": "functions reordered, independent statements swapped"
+      },
+      {
+        "a": "divya",
+        "b": "quinn",
+        "level": "L4",
+        "how": "dead code inserted (unused variables, helper, debug branches)"
+      },
+      {
+        "a": "emre",
+        "b": "rahul",
+        "level": "L5",
+        "how": "loop and conditional forms swapped (while/for, elif nesting)"
+      },
+      {
+        "a": "fatima",
+        "b": "sofia",
+        "level": "L6",
+        "how": "two of four functions rewritten, two kept"
+      },
+      {
+        "a": "gabriel",
+        "b": "tomas",
+        "level": "L2",
+        "how": "renamed copy; start of a three-student chain"
+      },
+      {
+        "a": "tomas",
+        "b": "uma",
+        "level": "L3",
+        "how": "tomas's copy reordered with comments added"
+      },
+      {
+        "a": "gabriel",
+        "b": "uma",
+        "level": "L3",
+        "how": "transitive: uma copied tomas, who copied gabriel"
+      }
+    ]
+  },
+  "cpp": {
+    "zip": "cpp_lab4.zip",
+    "language": "CPP",
+    "starter": "cpp/starter.cpp",
+    "submissions": 20,
+    "copies": [
+      {
+        "a": "alex",
+        "b": "mia",
+        "level": "L1",
+        "how": "comments, brace style and spacing"
+      },
+      {
+        "a": "bianca",
+        "b": "noah",
+        "level": "L2",
+        "how": "parameters and locals renamed"
+      },
+      {
+        "a": "carlos",
+        "b": "olga",
+        "level": "L3",
+        "how": "functions reordered, independent statements swapped"
+      },
+      {
+        "a": "deepa",
+        "b": "pablo",
+        "level": "L4",
+        "how": "dead code inserted (unused counters, never-called logging)"
+      },
+      {
+        "a": "emma",
+        "b": "qing",
+        "level": "L5",
+        "how": "loop and conditional forms swapped (for/while, ternary/if)"
+      },
+      {
+        "a": "farah",
+        "b": "rosa",
+        "level": "L6",
+        "how": "insertBook and countBefore rewritten, the rest kept"
+      },
+      {
+        "a": "george",
+        "b": "sam",
+        "level": "L2",
+        "how": "renamed copy; start of a three-student chain"
+      },
+      {
+        "a": "sam",
+        "b": "tara",
+        "level": "L3",
+        "how": "sam's copy reordered, with comments and layout changes"
+      },
+      {
+        "a": "george",
+        "b": "tara",
+        "level": "L3",
+        "how": "transitive: tara copied sam, who copied george"
+      }
+    ]
+  }
+}

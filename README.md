@@ -2,11 +2,11 @@
 
 Code plagiarism detector for programming assignments. See [SPEC.md](SPEC.md) for scope and design.
 
-**Status:** accounts, courses, assignments, zip upload, and the Extract, Parse (with AST
-profiles), Fingerprint (winnowing with starter-code exclusion), Embed (UniXcoder on CPU) and
-Compare stages. Candidate pairs come from shared fingerprints plus each submission's K
-nearest neighbours; each gets `winnow_score`, `ast_score` and `embed_score`. Fusion and
-clusters are not implemented yet, so a processed batch stops at `COMPARING` (90%).
+**Status:** the whole detection pipeline runs: upload, safe extraction, parsing with AST
+profiles, winnowing with starter-code exclusion, UniXcoder embeddings, candidate pairs
+(shared fingerprints + nearest neighbours), three scores, fusion and flags, merged matched
+regions, explanations, and clusters; a batch ends as `DONE`. Fusion weights and the flag
+threshold are uncalibrated defaults until the benchmark exists. No results API or UI yet.
 
 ## Requirements
 
@@ -70,6 +70,13 @@ Check that the worker is wired up (from `backend/`, with the worker running):
 ```sh
 python -c "from jobs.tasks import ping; print(ping.delay().get(timeout=10))"   # pong
 ```
+
+## Sample data
+
+[samples/](samples/README.md) has a Python and a C++ class (21 and 20 submissions) with
+planted copies at obfuscation levels L1 to L6, starter code and an answer key. Create an
+assignment with the matching starter file and upload `samples/python_lab3.zip` or
+`samples/cpp_lab4.zip`.
 
 ## Try the API
 

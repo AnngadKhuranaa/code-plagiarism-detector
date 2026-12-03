@@ -12,6 +12,7 @@ from core.config import get_settings
 from core.db import get_engine
 from core.models import (
     AstProfile,
+    Cluster,
     Fingerprint,
     PairResult,
     Submission,
@@ -65,8 +66,9 @@ def test_pipeline_finds_copies_and_ignores_starter_code(
     batch_id = run_batch(client, make_zip, STARTER_PY)
 
     batch = client.get(f"/api/batches/{batch_id}").json()
-    assert batch["status"] == "COMPARING"
-    assert batch["progress"] == 90
+    assert batch["status"] == "DONE"
+    assert batch["progress"] == 100
+    assert batch["finished_at"]
     # K = 10 neighbours each covers all 15 pairs of 6 students; only one shares fingerprints.
     assert batch["pairs"] == {
         "possible": 15,
@@ -75,25 +77,27 @@ def test_pipeline_finds_copies_and_ignores_starter_code(
         "from_fingerprints": 1,
         "from_neighbours": 15,
     }
-    assert "Scored 15 of 15 possible pairs (0 skipped)" in batch["stage_message"]
+    assert batch["stage_message"].startswith("Done: 15 pairs checked")
 
     with Session(get_engine()) as session:
         assert pairs(session) == {("alice", "bob"): 1.0}
         result = results(session)[("alice", "bob")]
         assert result.ast_score == 1.0
         assert result.embed_score is not None and result.embed_score > 0.9
-        assert result.final_score is None
-        assert not result.flagged
-        # The renamed copy matches as one whole-file region (its line 1 is a comment).
+        assert result.final_score == 1.0
+        assert result.flagged
+        # The renamed copy matches as one whole-file block found by both detectors.
         assert result.matched_regions == [
             {
                 "file_a": "grades.py",
                 "lines_a": [1, ORIGINAL_PY.count("\n")],
                 "file_b": "main.py",
                 "lines_b": [1, RENAMED_PY.count("\n")],
-                "detector": "ast",
+                "detector": "ast+winnow",
             }
         ]
+        assert result.explanation.startswith("Flagged: overall score 1.00")
+        assert "Strongest evidence: copied token sequences." in result.explanation
 
         profiles = session.scalars(select(AstProfile)).all()
         assert len(profiles) == len(BATCH)
@@ -214,3 +218,48 @@ def test_neighbours_find_pairs_that_fingerprints_miss(
         assert found.winnow_score < 0.5
         assert found.embed_score is not None and found.embed_score > 0.9
         assert found.ast_score is not None
+
+
+def test_flags_clusters_and_threshold_override(
+    new_client: NewClient, make_zip: ZipBuilder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Judge on fingerprints and structure only, so the fake embedder cannot flag.
+    monkeypatch.setenv("DOPPEL_FUSION_WEIGHT_EMBED", "0")
+    get_settings.cache_clear()
+    client = new_client("a@example.com")
+    _, assignment_id = make_assignment(client, starter_code=STARTER_PY)
+    files = {
+        "alice/grades.py": ORIGINAL_PY,
+        "bob/main.py": RENAMED_PY,
+        "carl/copy.py": RENAMED_PY.replace("# Lab 3 - my own work", "# mine"),
+        "carol/solution.py": UNRELATED_PY,
+        "dave/rotate.py": STARTER_STUDENT_A,
+    }
+    batch_id = upload(client, assignment_id, make_zip(dict(files)))
+    run_pipeline(batch_id)
+
+    with Session(get_engine()) as session:
+        keys = dict(session.execute(select(Submission.id, Submission.student_key)).all())
+        flagged = {pair for pair, p in results(session).items() if p.flagged}
+        assert flagged == {("alice", "bob"), ("alice", "carl"), ("bob", "carl")}
+        assert all(p.explanation for p in results(session).values())
+        clusters = session.scalars(select(Cluster)).all()
+        assert [sorted(keys[m] for m in c.member_ids) for c in clusters] == [
+            ["alice", "bob", "carl"]
+        ]
+        assert clusters[0].max_score == 1.0
+
+    # A per-assignment threshold above every score flags nothing; re-running replaces results.
+    url = f"/api/assignments/{assignment_id}"
+    assert client.patch(url, json={"thresholds": {"flag_threshold": 1.0}}).status_code == 200
+    monkeypatch.setenv("DOPPEL_FUSION_WEIGHT_WINNOW", "0.99")
+    monkeypatch.setenv("DOPPEL_FUSION_WEIGHT_AST", "0.99")
+    get_settings.cache_clear()
+    run_pipeline(batch_id)
+
+    with Session(get_engine()) as session:
+        assert not any(p.flagged for p in results(session).values())
+        assert session.scalars(select(Cluster)).all() == []
+    batch = client.get(f"/api/batches/{batch_id}").json()
+    assert batch["status"] == "DONE"
+    assert batch["stage_message"] == "Done: 10 pairs checked, 0 flagged, 0 clusters"

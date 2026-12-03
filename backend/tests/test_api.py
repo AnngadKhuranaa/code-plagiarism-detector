@@ -204,8 +204,9 @@ def test_extract_stage_is_idempotent(new_client: NewClient, make_zip: ZipBuilder
     for _attempt in range(2):
         run_pipeline(batch_id)
         batch = client.get(f"/api/batches/{batch_id}").json()
-        assert batch["status"] == "COMPARING"  # the last stage implemented so far
-        assert batch["progress"] == 90
+        assert batch["status"] == "DONE"
+        assert batch["progress"] == 100
+        assert batch["finished_at"]
         assert batch["submission_count"] == 2
         assert [s["path"] for s in batch["skipped_files"]] == ["bob/b.txt"]
         assert (count(Submission), count(SubmissionFile)) == (2, 2)
