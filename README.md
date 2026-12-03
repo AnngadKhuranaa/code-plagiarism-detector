@@ -2,7 +2,8 @@
 
 Code plagiarism detector for programming assignments. See [SPEC.md](SPEC.md) for scope and design.
 
-**Status:** project skeleton only; no detection features yet.
+**Status:** instructor accounts, courses, assignments, zip upload and the Extract stage.
+Detection is not implemented yet, so a processed batch stays at `EXTRACTING`.
 
 ## Requirements
 
@@ -14,6 +15,8 @@ All commands start from the repo root.
 
 ```sh
 cp .env.example .env
+# then set DOPPEL_JWT_SECRET in .env:
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 
 cd backend
 python3.12 -m venv .venv
@@ -54,7 +57,27 @@ Check that the worker is wired up (from `backend/`, with the worker running):
 python -c "from jobs.tasks import ping; print(ping.delay().get(timeout=10))"   # pong
 ```
 
+## Try the API
+
+With the API and worker running (set `API` if you changed the port):
+
+```sh
+API=http://127.0.0.1:8000/api
+curl -c jar -H 'content-type: application/json' $API/auth/register \
+  -d '{"name":"Demo","email":"demo@example.com","password":"a long password"}'
+curl -b jar -H 'content-type: application/json' $API/courses \
+  -d '{"name":"DSA","code":"CS201","term":"Fall"}'
+curl -b jar -H 'content-type: application/json' $API/courses/1/assignments \
+  -d '{"title":"Lab 1","language":"PYTHON"}'
+curl -b jar -F file=@submissions.zip $API/assignments/1/batches
+curl -b jar -N $API/batches/1/events      # live progress (Ctrl-C to stop)
+curl -b jar $API/batches/1                # submission count and skipped files
+```
+
 ## Checks
+
+Database tests use a throwaway `doppel_test` database on the compose PostgreSQL and are
+skipped if it is not running.
 
 ```sh
 cd backend && ruff check . && ruff format --check . && mypy . && pytest
@@ -70,6 +93,6 @@ Apart from `k` and `w`, the detection defaults are untuned starting values.
 ## Privacy and retention
 
 Student code is processed only on our own servers and is never sent to external services.
-Uploads are not implemented yet. The design is that uploads are stored privately and kept
-until the instructor deletes the batch, which removes both code and results. There is no
-automatic expiry.
+Uploads are stored privately (`backend/var/uploads` in development) and extracted source is
+stored in PostgreSQL. Both are kept until deleted; there is no automatic expiry, and the
+batch delete endpoint is not implemented yet.

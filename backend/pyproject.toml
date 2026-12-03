@@ -10,10 +10,15 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "pydantic-settings>=2.4",
-    "sqlalchemy>=2.0",
+    "sqlalchemy>=2.1",
     "alembic>=1.13",
     "psycopg[binary]>=3.2",
     "celery[redis]>=5.4",
+    "bcrypt>=4.1",
+    "pyjwt>=2.9",
+    "python-multipart>=0.0.9",
+    "pgvector>=0.3",
+    "email-validator>=2.2",
 ]
 
 [project.optional-dependencies]

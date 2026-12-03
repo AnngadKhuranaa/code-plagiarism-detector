@@ -1,0 +1,173 @@
+"""Request and response bodies."""
+
+from datetime import datetime
+from typing import Annotated
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    field_validator,
+)
+
+from app.auth import BCRYPT_MAX_BYTES
+from core.config import get_settings
+from core.models import BatchStatus, Language, Role
+
+
+def _no_nul(value: str) -> str:
+    if "\x00" in value:  # PostgreSQL cannot store it
+        raise ValueError("must not contain null characters")
+    return value
+
+
+def _text(max_length: int) -> object:
+    return StringConstraints(strip_whitespace=True, min_length=1, max_length=max_length)
+
+
+Name = Annotated[str, _text(200), AfterValidator(_no_nul)]
+ShortText = Annotated[str, _text(50), AfterValidator(_no_nul)]
+Email = Annotated[EmailStr, AfterValidator(str.lower)]
+
+
+class Request(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Response(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class RegisterIn(Request):
+    name: Name
+    email: Email
+    password: Annotated[str, AfterValidator(_no_nul)]
+
+    @field_validator("password")
+    @classmethod
+    def _length(cls, value: str) -> str:
+        minimum = get_settings().password_min_length
+        if len(value) < minimum:
+            raise ValueError(f"must be at least {minimum} characters")
+        if len(value.encode()) > BCRYPT_MAX_BYTES:
+            raise ValueError(f"must be at most {BCRYPT_MAX_BYTES} bytes")
+        return value
+
+
+class LoginIn(Request):
+    email: Email
+    password: str = Field(max_length=1000)
+
+
+class UserOut(Response):
+    id: int
+    name: str
+    email: str
+    role: Role
+
+
+class CourseIn(Request):
+    name: Name
+    code: ShortText
+    term: ShortText
+
+
+class CourseOut(Response):
+    id: int
+    name: str
+    code: str
+    term: str
+
+
+class Thresholds(Request):
+    """Per-assignment overrides of the configured defaults."""
+
+    flag_threshold: float | None = Field(None, ge=0, le=1)
+
+
+def _starter_code(value: str) -> str:
+    limit = get_settings().max_starter_code_chars
+    if len(value) > limit:
+        raise ValueError(f"must be at most {limit} characters")
+    return _no_nul(value)
+
+
+StarterCode = Annotated[str, AfterValidator(_starter_code)]
+
+
+def _supported(value: Language) -> Language:
+    if value is Language.JAVA:
+        raise ValueError("Java is not supported yet")
+    return value
+
+
+class AssignmentIn(Request):
+    title: Name
+    language: Annotated[Language, AfterValidator(_supported)]
+    starter_code: StarterCode | None = None
+    thresholds: Thresholds | None = None
+
+
+class AssignmentPatch(Request):
+    """Omitted fields are left alone; null clears starter code or thresholds."""
+
+    title: Name | None = None
+    starter_code: StarterCode | None = None
+    thresholds: Thresholds | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_null(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("cannot be null")
+        return value
+
+
+class AssignmentOut(Response):
+    id: int
+    course_id: int
+    title: str
+    language: Language
+    starter_code: str | None
+    thresholds: Thresholds | None
+
+
+class AssignmentSummary(Response):
+    id: int
+    title: str
+    language: Language
+
+
+class CourseDetail(CourseOut):
+    assignments: list[AssignmentSummary]
+
+
+class SkippedFileOut(BaseModel):
+    path: str
+    reason: str
+
+
+class BatchOut(Response):
+    id: int
+    assignment_id: int
+    status: BatchStatus
+    progress: int
+    stage_message: str | None
+    error: str | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class BatchDetail(BatchOut):
+    submission_count: int
+    skipped_files: list[SkippedFileOut]
+
+
+class ProgressEvent(Response):
+    status: BatchStatus
+    progress: int
+    stage_message: str | None
+    error: str | None

@@ -1,8 +1,28 @@
 """FastAPI entry point."""
 
-from fastapi import FastAPI
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-app = FastAPI(title="Doppel API")
+from fastapi import APIRouter, FastAPI
+
+from app.auth import jwt_secret
+from app.middleware import BodySizeLimitMiddleware
+from app.routes import auth, batches, courses
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    jwt_secret()  # refuse to start without a usable signing key
+    yield
+
+
+app = FastAPI(title="Doppel API", lifespan=lifespan)
+app.add_middleware(BodySizeLimitMiddleware)
+
+api = APIRouter(prefix="/api")
+for module in (auth, courses, batches):
+    api.include_router(module.router)
+app.include_router(api)
 
 
 @app.get("/healthz")

@@ -12,10 +12,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# Fixed by the database schema: changing it needs a migration.
+EMBEDDING_DIM = 768
 
 
 class Settings(BaseSettings):
@@ -30,14 +33,46 @@ class Settings(BaseSettings):
     redis_url: str = "redis://127.0.0.1:6390/0"
     upload_dir: Path = REPO_ROOT / "backend" / "var" / "uploads"
 
+    storage_backend: Literal["local", "azure"] = "local"  # "azure" is not implemented yet
+
+    # --- Auth (SPEC 9) ---
+    jwt_secret: SecretStr = SecretStr("")  # required by the API; at least jwt_secret_min_length
+    jwt_secret_min_length: int = Field(32, ge=32)
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
+    jwt_ttl_minutes: int = Field(12 * 60, gt=0)
+    cookie_name: str = "doppel_session"
+    cookie_secure: bool = False  # must be true behind HTTPS
+    cookie_samesite: Literal["lax", "strict"] = "lax"
+    bcrypt_rounds: int = Field(12, ge=4, le=16)
+    password_min_length: int = Field(10, ge=8, le=72)
+    max_starter_code_chars: int = Field(200_000, gt=0)
+
     # --- Upload limits and zip safety (SPEC 7.1, 12) ---
     max_zip_bytes: int = Field(50 * 1024 * 1024, gt=0)
     max_files: int = Field(5000, gt=0)
     max_file_bytes: int = Field(1024 * 1024, gt=0)
     max_uncompressed_bytes: int = Field(200 * 1024 * 1024, gt=0)
     max_compression_ratio: float = Field(100.0, gt=1)
+    compression_ratio_min_bytes: int = Field(1024 * 1024, ge=0)  # smaller entries are exempt
+    max_path_chars: int = Field(400, gt=0, le=500)  # path columns are VARCHAR(500)
+    upload_overhead_bytes: int = Field(64 * 1024, ge=0)  # multipart framing around the zip
+    ignored_dir_names: tuple[str, ...] = (
+        "__MACOSX",
+        "__pycache__",
+        "node_modules",
+        "venv",
+        "site-packages",
+    )
     cpp_extensions: tuple[str, ...] = (".cpp", ".cc", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h")
     python_extensions: tuple[str, ...] = (".py",)
+
+    # --- Jobs and progress ---
+    task_time_limit_seconds: int = Field(30 * 60, gt=0)
+    publish_max_retries: int = Field(2, ge=0)
+    progress_after_extract: int = Field(15, ge=0, le=100)
+    sse_poll_seconds: float = Field(1.0, gt=0)
+    sse_heartbeat_seconds: float = Field(15.0, gt=0)
+    sse_max_seconds: float = Field(10 * 60.0, gt=0)  # client reconnects afterwards
 
     # --- Winnowing (SPEC 7.3, 7.4) ---
     winnow_k: int = Field(12, ge=1)
@@ -48,7 +83,7 @@ class Settings(BaseSettings):
 
     # --- Embeddings (SPEC 7.6) ---
     embed_model_name: str = "microsoft/unixcoder-base"
-    embed_dim: int = Field(768, gt=0)
+    embed_dim: int = Field(EMBEDDING_DIM, ge=EMBEDDING_DIM, le=EMBEDDING_DIM)
     embed_chunk_tokens: int = Field(512, gt=0, le=1024)
     embed_chunk_overlap_tokens: int = Field(64, ge=0)
     embed_batch_size: int = Field(8, gt=0)
