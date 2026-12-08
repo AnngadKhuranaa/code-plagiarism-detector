@@ -1,1 +1,61 @@
 @import "tailwindcss";
+
+/* "Forensic report" design tokens (SPEC section 11). */
+@theme {
+  --color-paper: #fbfaf7;
+  --color-sheet: #ffffff;
+  --color-wash: #f3f1ec;
+  --color-ink: #1b1f24;
+  --color-muted: #6b7280;
+  --color-rule: #e5e2dc;
+
+  --color-highlight: #ffe066;
+  --color-amber: #d97706; /* fills, bars, borders */
+  --color-amber-ink: #92400e; /* amber as text: #d97706 fails 4.5:1 on white */
+  --color-amber-wash: #fef3e2;
+  --color-cleared: #15803d;
+  --color-cleared-wash: #e8f4ec;
+  --color-confirmed: #b91c1c;
+  --color-confirmed-wash: #fbeaea;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Numbers are always set in the mono face, aligned in columns. */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Highlighter-pen look, reused for matched code and emphasis. */
+.marker {
+  background: color-mix(in srgb, var(--color-highlight) 45%, transparent);
+  border-radius: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
