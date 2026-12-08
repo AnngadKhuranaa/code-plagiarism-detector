@@ -341,7 +341,7 @@ def _embed_stage(
         )
     min_tokens = settings.embed_min_chunk_tokens
     canonical = settings.embed_canonical_names
-    excluded = starter_chunk_texts(starter_code, language, min_tokens, canonical)
+    excluded = starter_chunk_texts(starter_code, language, canonical)
     _report(session, batch_id, BatchStatus.EMBEDDING, f"Embedding {len(ids)} submissions")
     session.execute(delete(SubmissionEmbedding).where(SubmissionEmbedding.batch_id == batch_id))
     stored = 0
@@ -350,9 +350,13 @@ def _embed_stage(
             chunk
             for file in _files(session, submission_id)
             for chunk in chunk_source(
-                parse_source(file.content, language), file.content, language, min_tokens, canonical
+                parse_source(file.content, language),
+                file.content,
+                language,
+                min_tokens,
+                canonical,
+                excluded,
             )
-            if chunk.text not in excluded
         ]
         vector = embed_submission(chunks, model)
         if vector is not None:

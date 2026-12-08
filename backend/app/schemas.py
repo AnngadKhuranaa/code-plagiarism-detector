@@ -1,7 +1,7 @@
 """Request and response bodies."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import (
     AfterValidator,
@@ -182,3 +182,12 @@ class ProgressEvent(Response):
     progress: int
     stage_message: str | None
     error: str | None
+
+
+class EvalRunOut(Response):
+    id: int
+    created_at: datetime
+    dataset: dict[str, Any]
+    metrics: dict[str, Any]
+    fusion: dict[str, Any]
+    report: str

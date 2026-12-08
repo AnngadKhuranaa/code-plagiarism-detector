@@ -243,3 +243,18 @@ class Cluster(Base):
     batch_id: Mapped[int] = mapped_column(_fk("batches.id"), index=True)
     member_ids: Mapped[list[int]] = mapped_column(ARRAY(BigInteger))  # submission ids
     max_score: Mapped[float]
+
+
+class EvalRun(Base):
+    """One benchmark run (SPEC 8): what was measured and the fusion it produced."""
+
+    __tablename__ = "eval_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+    dataset: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    fusion: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    report: Mapped[str] = mapped_column(Text)  # the markdown report

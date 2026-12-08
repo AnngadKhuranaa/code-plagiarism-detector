@@ -4,8 +4,9 @@ Every value can be overridden with an environment variable of the same name
 prefixed with ``DOPPEL_`` (e.g. ``DOPPEL_WINNOW_K=15``). Detection functions must
 receive these as arguments rather than importing this module, so they stay pure.
 
-Only k and w come from SPEC.md. The other detection values and limits are
-starting points; fusion weights and the threshold are to be set by the benchmark.
+Only k and w come from SPEC.md. Fusion weights and the flag threshold were fitted by
+the benchmark (python -m eval.run_benchmark --update-config; see
+eval/reports/benchmark.md). The other detection values and limits are starting points.
 """
 
 from functools import lru_cache
@@ -104,12 +105,12 @@ class Settings(BaseSettings):
     ann_ef_search: int = Field(100, ge=1)  # HNSW search breadth; raised to K if lower
 
     # --- Scoring and fusion (SPEC 7.8) ---
-    fusion_method: Literal["weighted_max", "logistic"] = "weighted_max"
-    fusion_weight_winnow: float = 1.0
-    fusion_weight_ast: float = 0.9
-    fusion_weight_embed: float = 0.8
-    fusion_bias: float = 0.0  # used by "logistic" only
-    flag_threshold: float = Field(0.75, ge=0, le=1)
+    fusion_method: Literal["weighted_max", "logistic"] = "logistic"
+    fusion_weight_winnow: float = 6.5137
+    fusion_weight_ast: float = 6.4613
+    fusion_weight_embed: float = 0.0
+    fusion_bias: float = -3.5441  # used by "logistic" only
+    flag_threshold: float = Field(0.5684, ge=0, le=1)
 
     # --- Matched regions (SPEC 7.9) ---
     region_merge_gap_lines: int = Field(1, ge=0)

@@ -19,11 +19,15 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 
-from core.config import get_settings
+from core.config import Settings, get_settings
 from core.db import Base, get_engine
 from tests.fakes import FakeEmbedder
 
 BACKEND = Path(__file__).resolve().parents[1]
+
+# Tests use the code defaults, never a developer's local .env.
+Settings.model_config["env_file"] = None
+get_settings.cache_clear()
 
 ZipBuilder = Callable[[dict[str, str | bytes]], bytes]
 

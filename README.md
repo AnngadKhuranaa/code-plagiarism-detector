@@ -4,9 +4,9 @@ Code plagiarism detector for programming assignments. See [SPEC.md](SPEC.md) for
 
 **Status:** the whole detection pipeline runs: upload, safe extraction, parsing with AST
 profiles, winnowing with starter-code exclusion, UniXcoder embeddings, candidate pairs
-(shared fingerprints + nearest neighbours), three scores, fusion and flags, merged matched
-regions, explanations, and clusters; a batch ends as `DONE`. Fusion weights and the flag
-threshold are uncalibrated defaults until the benchmark exists. No results API or UI yet.
+(shared fingerprints + nearest neighbours), three scores, fused by a logistic regression
+fitted on the benchmark, merged matched regions, explanations and clusters; a batch ends
+as `DONE`. No results API or UI yet.
 
 ## Requirements
 
@@ -77,6 +77,21 @@ python -c "from jobs.tasks import ping; print(ping.delay().get(timeout=10))"   #
 planted copies at obfuscation levels L1 to L6, starter code and an answer key. Create an
 assignment with the matching starter file and upload `samples/python_lab3.zip` or
 `samples/cpp_lab4.zip`.
+
+## Benchmark
+
+`backend/eval/` generates labelled plagiarism variants (levels L1 to L6) of the sample
+solutions, measures each detector and the fusion, and fits the fusion weights:
+
+```sh
+cd backend
+python -m eval.run_benchmark                    # report + stored run (GET /api/eval/latest)
+python -m eval.run_benchmark --update-config    # also write the fitted fusion defaults
+```
+
+The latest report is [backend/eval/reports/benchmark.md](backend/eval/reports/benchmark.md).
+Your `.env` overrides code defaults: after `--update-config`, copy the `DOPPEL_FUSION_*`
+and `DOPPEL_FLAG_THRESHOLD` lines from `.env.example`.
 
 ## Try the API
 

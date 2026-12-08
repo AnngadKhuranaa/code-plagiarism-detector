@@ -84,7 +84,7 @@ def test_pipeline_finds_copies_and_ignores_starter_code(
         result = results(session)[("alice", "bob")]
         assert result.ast_score == 1.0
         assert result.embed_score is not None and result.embed_score > 0.9
-        assert result.final_score == 1.0
+        assert result.final_score == pytest.approx(1.0, abs=1e-3)
         assert result.flagged
         # The renamed copy matches as one whole-file block found by both detectors.
         assert result.matched_regions == [
@@ -247,7 +247,7 @@ def test_flags_clusters_and_threshold_override(
         assert [sorted(keys[m] for m in c.member_ids) for c in clusters] == [
             ["alice", "bob", "carl"]
         ]
-        assert clusters[0].max_score == 1.0
+        assert clusters[0].max_score == pytest.approx(1.0, abs=1e-3)
 
     # A per-assignment threshold above every score flags nothing; re-running replaces results.
     url = f"/api/assignments/{assignment_id}"

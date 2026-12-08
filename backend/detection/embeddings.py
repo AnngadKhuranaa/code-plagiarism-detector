@@ -1,7 +1,8 @@
 """Pipeline stage 6 (SPEC 7.6): chunking, pooling and similarity for code embeddings.
 
 "Normalised" here means the text a code model should see: comments removed, string
-contents blanked, whitespace collapsed and indentation kept. With canonical names on,
+contents blanked, and a canonical layout (tokens single-spaced; line breaks and
+indentation derived from the code, not the student's formatting). With canonical names on,
 names the student chose become ``v1, v2, ...`` in order of first use within the
 chunk, while names that carry meaning the student did not choose (builtins,
 attributes, keyword arguments, imports, the C++ standard library) stay. Measured on
@@ -186,47 +187,170 @@ def _is_given_name(leaf: Node, text: str, language: SourceLanguage, keep: frozen
     return False
 
 
-def _render(
-    leaves: Sequence[Node],
+def _token_text(
+    leaf: Node,
     source: bytes,
     language: SourceLanguage,
-    indent: int,
     keep: frozenset[str] | None,
+    names: dict[str, str],
 ) -> str:
-    """Rebuild text from tokens; ``keep`` is None to leave every name as written."""
-    parts: list[str] = []
-    names: dict[str, str] = {}
+    kind = abstract_class(leaf.type, language)
+    text = source[leaf.start_byte : leaf.end_byte].decode("utf-8", "replace")
+    if kind == STR and leaf.type not in _UNBLANKED_STRINGS:
+        return '""'
+    if kind == ID and keep is not None and not _is_given_name(leaf, text, language, keep):
+        return names.setdefault(text, f"v{len(names) + 1}")
+    return text
+
+
+_OPENERS, _CLOSERS = frozenset("([{"), frozenset(")]}")
+
+
+def _starts(leaf: Node, kinds: tuple[str, ...], parent_kinds: tuple[str, ...] = ()) -> bool:
+    """Does an enclosing node of one of ``kinds`` (or a child of ``parent_kinds``) begin here?"""
+    for ancestor in _ancestors(leaf):
+        if ancestor.start_byte != leaf.start_byte:
+            return False
+        parent = ancestor.parent
+        if ancestor.type in kinds or (parent is not None and parent.type in parent_kinds):
+            return True
+    return False
+
+
+def _render_python(leaves: Sequence[Node], texts: Sequence[str]) -> str:
+    """One statement per line, tokens spaced, indentation re-levelled.
+
+    Lines continued inside brackets are joined, one-line bodies ("if x: return y")
+    move to their own indented line, ";" separators become line breaks, and each
+    indentation step becomes four spaces whatever width the student used.
+    """
+    lines: list[tuple[int, list[str]]] = []
+    columns: list[int] = []  # open indentation columns, innermost last
+    depth = 0
     previous: Node | None = None
-    for leaf in leaves:
-        if previous is not None:
-            if leaf.start_point.row > previous.end_point.row:
-                parts.append("\n" + " " * max(0, leaf.start_point.column - indent))
-            elif leaf.start_byte > previous.end_byte:
-                parts.append(" ")
-        kind = abstract_class(leaf.type, language)
-        text = source[leaf.start_byte : leaf.end_byte].decode("utf-8", "replace")
-        if kind == STR and leaf.type not in _UNBLANKED_STRINGS:
-            text = '""'
-        elif kind == ID and keep is not None and not _is_given_name(leaf, text, language, keep):
-            text = names.setdefault(text, f"v{len(names) + 1}")
-        parts.append(text)
+    for leaf, text in zip(leaves, texts, strict=True):
+        if text == ";" and leaf.parent is not None and leaf.parent.type in ("block", "module"):
+            continue  # a statement separator, like a newline
+        column = leaf.start_point.column
+        if previous is None or (leaf.start_point.row > previous.end_point.row and depth == 0):
+            while columns and column < columns[-1]:
+                columns.pop()
+            if not columns or column > columns[-1]:
+                columns.append(column)
+            lines.append((len(columns) - 1, []))
+        elif depth == 0 and _starts(leaf, ("block",)):
+            columns.append(column)  # inline body: one level deeper
+            lines.append((len(columns) - 1, []))
+        elif depth == 0 and _starts(leaf, (), ("block", "module")):
+            lines.append((len(columns) - 1, []))  # after ";": same level
+        lines[-1][1].append(text)
+        if text in _OPENERS:
+            depth += 1
+        elif text in _CLOSERS:
+            depth = max(depth - 1, 0)
         previous = leaf
-    return "".join(parts)
+    return "\n".join("    " * level + " ".join(words) for level, words in lines)
+
+
+def _render_cpp(leaves: Sequence[Node], texts: Sequence[str]) -> str:
+    """Canonical layout, ignoring the student's line breaks and brace style."""
+    lines: list[str] = []
+    current: list[str] = []
+    braces = parens = 0
+
+    def end_line() -> None:
+        nonlocal current
+        if current:
+            lines.append("    " * max(braces, 0) + " ".join(current))
+            current = []
+
+    for i, (leaf, text) in enumerate(zip(leaves, texts, strict=True)):
+        if text == "}":
+            end_line()
+            braces -= 1
+        current.append(text)
+        following = texts[i + 1] if i + 1 < len(texts) else None
+        if text in "([":
+            parens += 1
+        elif text in ")]":
+            parens = max(parens - 1, 0)
+        if text == "{":
+            end_line()
+            braces += 1
+        elif (
+            (text == ";" and parens == 0)
+            or (text == "}" and following not in (";", ",", ")", "else", "while"))
+            or _ends_directive(leaf, leaves[i + 1] if following is not None else None)
+        ):
+            end_line()
+    end_line()
+    return "\n".join(lines)
+
+
+def _ends_directive(leaf: Node, following: Node | None) -> bool:
+    """Is this the last token of a preprocessor line (#include, #define, ...)?"""
+    directive = next((a for a in _ancestors(leaf) if a.type.startswith("preproc")), None)
+    return directive is not None and (
+        following is None or not directive.start_byte <= following.start_byte < directive.end_byte
+    )
+
+
+def _ancestors(node: Node) -> Iterator[Node]:
+    current = node.parent
+    while current is not None:
+        yield current
+        current = current.parent
+
+
+def _render(
+    leaves: Sequence[Node], source: bytes, language: SourceLanguage, keep: frozenset[str] | None
+) -> str:
+    """Rebuild canonical text from tokens; ``keep`` is None to leave every name as written.
+
+    Layout is canonical (tokens single-spaced, line breaks and indentation derived from
+    the code), so reformatting a copy cannot move its embedding.
+    """
+    names: dict[str, str] = {}
+    texts = [_token_text(leaf, source, language, keep, names) for leaf in leaves]
+    if language is SourceLanguage.PYTHON:
+        return _render_python(leaves, texts)
+    return _render_cpp(leaves, texts)
 
 
 def _chunk(
     leaves: Sequence[Node],
     source: bytes,
     language: SourceLanguage,
-    indent: int,
     keep: frozenset[str] | None,
 ) -> Chunk:
     return Chunk(
-        _render(leaves, source, language, indent, keep),
+        _render(leaves, source, language, keep),
         leaves[0].start_point.row + 1,
         leaves[-1].end_point.row + 1,
         len(leaves),
     )
+
+
+def _split(tree: Tree, language: SourceLanguage) -> tuple[list[list[Node]], dict[int, list[Node]]]:
+    """Leaves of each function, and all other leaves grouped by top-level item."""
+    functions = _FUNCTIONS[language]
+    function_leaves: list[list[Node]] = []
+    items: dict[int, list[Node]] = {}
+    for top in tree.root_node.children:
+        stack = [top]
+        while stack:
+            node = stack.pop()
+            if node.is_missing or node.type in COMMENTS:
+                continue
+            if node.type in functions:
+                leaves = list(_leaves(node, language))
+                if leaves:
+                    function_leaves.append(leaves)
+            elif _is_token(node, language):
+                items.setdefault(top.start_byte, []).append(node)
+            else:
+                stack.extend(reversed(node.children))
+    return function_leaves, items
 
 
 def chunk_source(
@@ -235,38 +359,55 @@ def chunk_source(
     language: SourceLanguage,
     min_tokens: int,
     canonical_names: bool = True,
+    exclude: frozenset[str] = frozenset(),
 ) -> list[Chunk]:
     """Function chunks plus one chunk for everything outside functions, in source order.
 
-    Chunks with fewer than ``min_tokens`` tokens (one-line getters, a bare import)
-    are dropped; if nothing is left, the whole file becomes a single chunk.
+    ``exclude`` holds ``template_texts`` of the starter code: functions and top-level
+    items (an include, a struct, a prototype) identical to the template are left
+    out one by one, so adding a prototype or an include does not bring the whole
+    template back. Chunks with fewer than ``min_tokens`` tokens (one-line getters,
+    a bare import) are dropped; if nothing is left, everything not excluded becomes
+    a single chunk.
     """
     encoded = source.encode("utf-8", "surrogatepass")
     keep = _imported_names(tree, language) if canonical_names else None
-    functions = _FUNCTIONS[language]
-    chunks: list[Chunk] = []
-    outside: list[Node] = []
-    stack = [tree.root_node]
-    while stack:
-        node = stack.pop()
-        if node.is_missing or node.type in COMMENTS:
-            continue
-        if node.type in functions:
-            leaves = list(_leaves(node, language))
-            if leaves:
-                chunks.append(_chunk(leaves, encoded, language, node.start_point.column, keep))
-        elif _is_token(node, language):
-            outside.append(node)
-        else:
-            stack.extend(reversed(node.children))
+    function_leaves, items = _split(tree, language)
+    own_functions = [
+        (leaves, chunk)
+        for leaves in function_leaves
+        if (chunk := _chunk(leaves, encoded, language, keep)).text not in exclude
+    ]
+    outside = [
+        leaf
+        for _, leaves in sorted(items.items())
+        if _render(leaves, encoded, language, keep) not in exclude
+        for leaf in leaves
+    ]
+    chunks = [chunk for _, chunk in own_functions]
     if outside:
-        chunks.append(_chunk(outside, encoded, language, 0, keep))
+        chunks.append(_chunk(outside, encoded, language, keep))
 
     kept = [c for c in chunks if c.tokens >= min_tokens]
-    if not kept:
-        everything = list(_leaves(tree.root_node, language))
-        return [_chunk(everything, encoded, language, 0, keep)] if everything else []
-    return sorted(kept, key=lambda c: (c.start_line, c.end_line))
+    if kept:
+        return sorted(kept, key=lambda c: (c.start_line, c.end_line))
+    everything = sorted(
+        [leaf for leaves, _ in own_functions for leaf in leaves] + outside,
+        key=lambda n: n.start_byte,
+    )
+    return [_chunk(everything, encoded, language, keep)] if everything else []
+
+
+def template_texts(
+    tree: Tree, source: str, language: SourceLanguage, canonical_names: bool = True
+) -> frozenset[str]:
+    """Rendered functions and top-level items of starter code, for ``chunk_source(exclude=...)``."""
+    encoded = source.encode("utf-8", "surrogatepass")
+    keep = _imported_names(tree, language) if canonical_names else None
+    function_leaves, items = _split(tree, language)
+    return frozenset(
+        _render(leaves, encoded, language, keep) for leaves in [*function_leaves, *items.values()]
+    )
 
 
 def pool(embedded: Sequence[EmbeddedText]) -> Vector | None:

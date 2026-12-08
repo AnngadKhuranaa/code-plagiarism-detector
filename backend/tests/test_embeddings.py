@@ -1,4 +1,4 @@
-"""Chunking, normalised text, pooling and similarity (no model needed)."""
+"""Chunking, canonical text, pooling and similarity (no model needed)."""
 
 import numpy as np
 import pytest
@@ -14,15 +14,27 @@ from detection.embeddings import (
 from detection.normalize import SourceLanguage, parse_source
 from detection.starter import starter_chunk_texts
 from tests.fakes import FakeEmbedder
-from tests.samples import ORIGINAL_CPP, ORIGINAL_PY, STARTER_PY, STARTER_STUDENT_A
+from tests.samples import (
+    ORIGINAL_CPP,
+    ORIGINAL_PY,
+    REFORMATTED_CPP,
+    REFORMATTED_PY,
+    STARTER_PY,
+    STARTER_STUDENT_A,
+)
 
 PY, CPP = SourceLanguage.PYTHON, SourceLanguage.CPP
 
 
 def chunks(
-    source: str, language: SourceLanguage = PY, min_tokens: int = 8, canonical: bool = True
+    source: str,
+    language: SourceLanguage = PY,
+    min_tokens: int = 8,
+    canonical: bool = True,
+    exclude: frozenset[str] = frozenset(),
 ) -> list[Chunk]:
-    return chunk_source(parse_source(source, language), source, language, min_tokens, canonical)
+    tree = parse_source(source, language)
+    return chunk_source(tree, source, language, min_tokens, canonical, exclude)
 
 
 def first_line(chunk: Chunk) -> str:
@@ -34,14 +46,14 @@ def test_python_chunks_are_functions_plus_top_level_code() -> None:
 
     assert [first_line(c) for c in result] == [
         "import sys",  # top-level code, starting at line 1
-        "def read_scores(path):",
-        "def average(values):",
-        "def grade(avg):",
-        "def main():",
+        "def read_scores ( path ) :",
+        "def average ( values ) :",
+        "def grade ( avg ) :",
+        "def main ( ) :",
     ]
     assert (result[1].start_line, result[1].end_line) == (4, 10)
     assert "def " not in result[0].text  # functions are not repeated in the remainder
-    assert result[0].text.endswith('if __name__ == "":\n    main()')
+    assert result[0].text == 'import sys\nif __name__ == "" :\n    main ( )'
 
 
 def test_cpp_chunks() -> None:
@@ -49,10 +61,35 @@ def test_cpp_chunks() -> None:
 
     assert [first_line(c) for c in result] == [
         "#include <iostream>",
-        "int partition(vector<int>& a, int low, int high) {",
-        "void quickSort(vector<int>& a, int low, int high) {",
-        "int main() {",
+        "int partition ( vector < int > & a , int low , int high ) {",
+        "void quickSort ( vector < int > & a , int low , int high ) {",
+        "int main ( ) {",
     ]
+
+
+@pytest.mark.parametrize(
+    ("original", "reformatted", "language"),
+    [(ORIGINAL_PY, REFORMATTED_PY, PY), (ORIGINAL_CPP, REFORMATTED_CPP, CPP)],
+)
+def test_layout_does_not_change_the_text(
+    original: str, reformatted: str, language: SourceLanguage
+) -> None:
+    # Brace style, wrapped lines, one-line bodies, ";" and spacing all disappear.
+    assert [c.text for c in chunks(original, language)] == [
+        c.text for c in chunks(reformatted, language)
+    ]
+
+
+def test_python_indentation_is_relevelled() -> None:
+    two_spaces = "def f(x):\n  if x:\n    return 1\n  return 2\n"
+    four_spaces = "def f(x):\n    if x: return 1\n    return 2\n"
+
+    assert [c.text for c in chunks(two_spaces, min_tokens=1)] == [
+        c.text for c in chunks(four_spaces, min_tokens=1)
+    ]
+    assert chunks(two_spaces, min_tokens=1)[0].text == (
+        "def v1 ( v2 ) :\n    if v2 :\n        return 1\n    return 2"
+    )
 
 
 def test_nested_functions_methods_and_decorators() -> None:
@@ -68,24 +105,28 @@ def test_nested_functions_methods_and_decorators() -> None:
     result = chunks(source, canonical=False)
 
     # "class Box:" alone is 3 tokens, below the minimum, so only the method is a chunk.
-    assert [first_line(c) for c in result] == ["@property"]
-    assert "def helper(x):" in result[0].text  # nested function stays with its parent
-    assert result[0].text.split("\n")[1] == "def area(self):"  # indentation made relative
+    assert [c.text for c in result] == [
+        "@ property\n"
+        "def area ( self ) :\n"
+        "    def helper ( x ) :\n"  # the nested function stays with its parent
+        "        return x * x * 3.14159\n"
+        "    return helper ( self . side ) + self . margin"
+    ]
 
 
 def test_small_chunks_fall_back_to_the_whole_file() -> None:
     source = "def f():\n    return 1\nx = f()\n"
 
-    assert chunks(source, min_tokens=8) == [Chunk("def v1():\n    return 1\nv2 = v1()", 1, 3, 12)]
+    assert chunks(source) == [Chunk("def v1 ( ) :\n    return 1\nv2 = v1 ( )", 1, 3, 12)]
     assert chunks("# only a comment\n") == []
 
 
-def test_comments_strings_and_whitespace_are_normalised() -> None:
+def test_comments_and_strings_are_removed() -> None:
     a = 'def f(a):\n    # explain\n    return a  +  "hello"   # trailing\n'
     b = 'def f(a):\n    return a + "different text"\n'
 
     assert [c.text for c in chunks(a, min_tokens=1)] == [c.text for c in chunks(b, min_tokens=1)]
-    assert chunks(b, min_tokens=1, canonical=False)[0].text == 'def f(a):\n    return a + ""'
+    assert chunks(b, min_tokens=1, canonical=False)[0].text == 'def f ( a ) :\n    return a + ""'
 
 
 def test_canonical_names_hide_renaming_but_keep_meaningful_names() -> None:
@@ -106,7 +147,9 @@ def test_canonical_names_hide_renaming_but_keep_meaningful_names() -> None:
     assert chunks(renamed, min_tokens=1)[1] == first
     # Builtins, attributes, keyword arguments and imported names stay as written.
     assert first.text == (
-        "def v1(v2, v3):\n    v4 = Counter(v2.split())\n    return sorted(v4.items(), key=len)[:v3]"
+        "def v1 ( v2 , v3 ) :\n"
+        "    v4 = Counter ( v2 . split ( ) )\n"
+        "    return sorted ( v4 . items ( ) , key = len ) [ : v3 ]"
     )
 
 
@@ -115,26 +158,47 @@ def test_cpp_canonical_names_keep_library_and_members() -> None:
     source += "    for (int x : xs) s += x;\n    return s;\n}\n"
 
     assert chunks(source, CPP, min_tokens=1)[0].text == (
-        "int v1(std::vector<int>& v2) {\n"
-        "    int v3 = 0;\n"
-        "    sort(v2.begin(), v2.end());\n"
-        "    for (int v4 : v2) v3 += v4;\n"
-        "    return v3;\n"
+        "int v1 ( std :: vector < int > & v2 ) {\n"
+        "    int v3 = 0 ;\n"
+        "    sort ( v2 . begin ( ) , v2 . end ( ) ) ;\n"
+        "    for ( int v4 : v2 ) v3 += v4 ;\n"
+        "    return v3 ;\n"
         "}"
     )
 
 
-def test_starter_chunks_are_recognised_in_a_submission() -> None:
-    starter = starter_chunk_texts(STARTER_PY, PY, 8)
-    student = chunks(STARTER_STUDENT_A)
+def test_starter_code_is_excluded_item_by_item() -> None:
+    template = starter_chunk_texts(STARTER_PY, PY)
 
-    kept = [c for c in student if c.text not in starter]
+    kept = chunks(STARTER_STUDENT_A, exclude=template)
 
-    # read_matrix, print_matrix and the unchanged top-level code are all template.
-    assert len(student) == 4
+    # read_matrix, print_matrix and the top-level code are template; solve() is not.
+    assert len(chunks(STARTER_STUDENT_A)) == 4
     assert len(kept) == 1
-    assert "range(" in kept[0].text  # the student's own rotation loop in solve()
-    assert starter_chunk_texts(None, PY, 8) == frozenset()
+    assert "range (" in kept[0].text  # the student's own rotation loop
+    assert starter_chunk_texts(None, PY) == frozenset()
+
+
+def test_an_added_prototype_does_not_bring_the_template_back() -> None:
+    starter = (
+        "#include <iostream>\nusing namespace std;\nstruct P { int x; int y; };\n"
+        "int area(P p);\nint main() { P p{2, 3}; cout << area(p); return 0; }\n"
+    )
+    own = "int area(P p) {\n    return p.x * p.y;\n}\n"
+    student = starter.replace("int area(P p);\n", "int area(P p);\nint helper(int v);\n")
+    student = student.replace("#include <iostream>\n", "#include <iostream>\n#include <vector>\n")
+    student += own + "int helper(int v) {\n    return v * 2 + 1;\n}\n"
+
+    template = starter_chunk_texts(starter, CPP)
+    texts = [c.text for c in chunks(student, CPP, min_tokens=1, exclude=template)]
+
+    # Only the student's own lines remain: the extra include and prototype, and the
+    # two bodies (P and area are names the code chose, so they are canonical too).
+    assert texts == [
+        "#include <vector>\nint v1 ( int v2 ) ;",
+        "int v1 ( v2 v3 ) {\n    return v3 . x * v3 . y ;\n}",
+        "int v1 ( int v2 ) {\n    return v2 * 2 + 1 ;\n}",
+    ]
 
 
 def test_pool_is_a_weighted_unit_mean() -> None:
