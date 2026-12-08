@@ -120,6 +120,13 @@ class Settings(BaseSettings):
     cluster_louvain_resolution: float = Field(1.0, gt=0)
     cluster_louvain_seed: int = 42
 
+    # --- Results API (SPEC 9) ---
+    pairs_page_size: int = Field(50, ge=1)
+    pairs_max_page_size: int = Field(200, ge=1)
+    stats_histogram_bins: int = Field(20, ge=1, le=100)
+    max_review_note_chars: int = Field(5000, ge=1)
+    csv_stream_chunk_rows: int = Field(500, ge=1)
+
 
 @lru_cache
 def get_settings() -> Settings:

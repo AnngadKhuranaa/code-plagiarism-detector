@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.auth import read_token
 from core.config import get_settings
 from core.db import get_session
-from core.models import Assignment, Batch, Course, User
+from core.models import Assignment, Batch, Course, PairResult, User
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -74,6 +74,18 @@ def owned_batch(batch_id: int, user: CurrentUser, session: SessionDep) -> Batch:
     return _found(session.scalar(owned_batch_query(batch_id, user.id)), "Batch")
 
 
+def owned_pair(pair_id: int, user: CurrentUser, session: SessionDep) -> PairResult:
+    query = (
+        select(PairResult)
+        .join(Batch, PairResult.batch_id == Batch.id)
+        .join(Assignment, Batch.assignment_id == Assignment.id)
+        .join(Course, Assignment.course_id == Course.id)
+        .where(PairResult.id == pair_id, Course.owner_id == user.id)
+    )
+    return _found(session.scalar(query), "Pair")
+
+
 OwnedCourse = Annotated[Course, Depends(owned_course)]
 OwnedAssignment = Annotated[Assignment, Depends(owned_assignment)]
 OwnedBatch = Annotated[Batch, Depends(owned_batch)]
+OwnedPair = Annotated[PairResult, Depends(owned_pair)]

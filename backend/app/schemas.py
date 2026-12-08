@@ -15,7 +15,7 @@ from pydantic import (
 
 from app.auth import BCRYPT_MAX_BYTES
 from core.config import get_settings
-from core.models import BatchStatus, Language, Role
+from core.models import BatchStatus, Language, ReviewStatus, Role
 
 
 def _no_nul(value: str) -> str:
@@ -191,3 +191,126 @@ class EvalRunOut(Response):
     metrics: dict[str, Any]
     fusion: dict[str, Any]
     report: str
+
+
+class ReviewIn(Request):
+    """Replaces the review wholesale: a null or missing note clears the old one."""
+
+    status: ReviewStatus
+    note: Annotated[str, AfterValidator(_no_nul)] | None = None
+
+    @field_validator("note")
+    @classmethod
+    def _note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        limit = get_settings().max_review_note_chars
+        if len(value) > limit:
+            raise ValueError(f"must be at most {limit} characters")
+        return value.strip() or None
+
+
+class PairScores(BaseModel):
+    winnow: float
+    ast: float | None
+    embed: float | None
+    final: float | None
+
+
+class PairSummary(BaseModel):
+    id: int
+    sub_a: int
+    sub_b: int
+    student_a: str
+    student_b: str
+    scores: PairScores
+    flagged: bool
+    review_status: ReviewStatus
+    review_note: str | None
+
+
+class PairPage(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: list[PairSummary]
+
+
+class RegionOut(BaseModel):
+    file_a: str
+    lines_a: list[int]
+    file_b: str
+    lines_b: list[int]
+    detector: str
+
+
+class FileOut(Response):
+    path: str
+    content: str
+    lang: Language
+
+
+class SubmissionOut(BaseModel):
+    id: int
+    student_key: str
+    loc: int
+    parse_ok: bool | None
+    files: list[FileOut]
+
+
+class PairDetail(BaseModel):
+    id: int
+    batch_id: int
+    course_name: str
+    course_code: str
+    assignment_title: str
+    a: SubmissionOut
+    b: SubmissionOut
+    scores: PairScores
+    flagged: bool
+    regions: list[RegionOut]
+    explanation: str
+    review_status: ReviewStatus
+    review_note: str | None
+    reviewed_by: int | None
+
+
+class ClusterMember(BaseModel):
+    id: int
+    student_key: str
+
+
+class ClusterEdge(BaseModel):
+    pair_id: int
+    a: int
+    b: int
+    score: float | None
+
+
+class ClusterOut(BaseModel):
+    id: int
+    size: int
+    max_score: float
+    members: list[ClusterMember]
+    edges: list[ClusterEdge]  # flagged pairs inside the cluster, for drawing the graph
+
+
+class HistogramBin(BaseModel):
+    low: float
+    high: float
+    count: int
+
+
+class BatchStats(BaseModel):
+    submissions: int
+    pairs: PairStats | None  # possible / checked / skipped; null until Compare has run
+    flagged: int
+    clusters: int
+    review: dict[ReviewStatus, int]
+    histogram: list[HistogramBin]  # final_score of every checked pair
+
+
+class StudentView(BaseModel):
+    submission: SubmissionOut
+    cluster_id: int | None
+    pairs: list[PairSummary]  # all pairs involving this student, highest score first

@@ -82,12 +82,12 @@ def get_batch(batch: OwnedBatch, session: SessionDep) -> BatchDetail:
             **BatchOut.model_validate(batch).model_dump(),
             "submission_count": count or 0,
             "skipped_files": batch.skipped_files,
-            "pairs": _pair_stats(batch),
+            "pairs": pair_stats(batch),
         }
     )
 
 
-def _pair_stats(batch: Batch) -> PairStats | None:
+def pair_stats(batch: Batch) -> PairStats | None:
     if batch.pairs_possible is None or batch.pairs_checked is None:
         return None
     return PairStats(
@@ -148,3 +148,16 @@ async def batch_events(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.delete("/batches/{batch_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_batch(batch: OwnedBatch, session: SessionDep) -> None:
+    """Remove the uploaded zip, every stored file and all results of the batch.
+
+    Allowed in any state: a worker still running notices the missing batch and stops.
+    The archive goes first, so a failure leaves a batch that can be deleted again
+    rather than orphaned student code.
+    """
+    get_storage().delete(batch.upload_path)
+    session.delete(batch)  # database cascades remove submissions, files, pairs, clusters...
+    session.commit()

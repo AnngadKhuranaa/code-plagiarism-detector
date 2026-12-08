@@ -7,7 +7,7 @@ from fastapi import APIRouter, FastAPI
 
 from app.auth import jwt_secret
 from app.middleware import BodySizeLimitMiddleware
-from app.routes import auth, batches, courses, eval
+from app.routes import auth, batches, courses, eval, results
 
 
 @asynccontextmanager
@@ -20,7 +20,7 @@ app = FastAPI(title="Doppel API", lifespan=lifespan)
 app.add_middleware(BodySizeLimitMiddleware)
 
 api = APIRouter(prefix="/api")
-for module in (auth, courses, batches, eval):
+for module in (auth, courses, batches, results, eval):
     api.include_router(module.router)
 app.include_router(api)
 
