@@ -98,3 +98,19 @@ export function Tag({ children }: { children: ReactNode }) {
 export function ButtonAnchor({ variant = "secondary", className = "", ...rest }: ComponentProps<"a"> & { variant?: Variant }) {
   return <a className={`${BUTTON_BASE} ${BUTTON[variant]} ${className}`} {...rest} />;
 }
+
+/** A failed request, with a way to try again. 404s read as "not found", not as a fault. */
+export function ErrorState({ error, onRetry }: { error: { status: number; message: string }; onRetry?: () => void }) {
+  const missing = error.status === 404;
+  return (
+    <div role="alert" className="rounded-lg border border-confirmed/30 bg-confirmed-wash px-5 py-6">
+      <p className="font-medium text-confirmed">{missing ? "Not found" : "Something went wrong"}</p>
+      <p className="mt-1 text-sm">{missing ? `${error.message}. It may have been deleted, or it belongs to another account.` : error.message}</p>
+      {onRetry && !missing && (
+        <Button variant="secondary" className="mt-3" onClick={onRetry}>
+          Try again
+        </Button>
+      )}
+    </div>
+  );
+}

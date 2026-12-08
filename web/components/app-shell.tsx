@@ -20,7 +20,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Logo />
           </Link>
           {state.status === "user" && (
-            <div className="flex items-center gap-3 text-sm">
+            <div className="flex items-center gap-4 text-sm">
+              <Link href="/" className="hover:underline">Courses</Link>
+              <Link href="/evaluation" className="hover:underline">Evaluation</Link>
               <span className="text-muted">{state.user.name}</span>
               <Button
                 variant="secondary"

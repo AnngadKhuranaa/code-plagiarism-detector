@@ -3,7 +3,7 @@
 import { api } from "@/lib/api";
 import { useQuery } from "@/lib/use-query";
 import type { BatchDetail } from "@/lib/types";
-import { ErrorNote, Loading, SectionTitle } from "../ui";
+import { ErrorNote, ErrorState, Loading, SectionTitle } from "../ui";
 import { ClusterGraph } from "./cluster-graph";
 import { Histogram } from "./histogram";
 import { PairsTable } from "./pairs-table";
@@ -13,7 +13,7 @@ export function Overview({ batch }: { batch: BatchDetail }) {
   const stats = useQuery(`stats:${batch.id}`, () => api.batches.stats(batch.id));
   const clusters = useQuery(`clusters:${batch.id}`, () => api.batches.clusters(batch.id));
 
-  if (stats.error) return <ErrorNote>{stats.error.message}</ErrorNote>;
+  if (stats.error) return <ErrorState error={stats.error} onRetry={stats.reload} />;
   if (!stats.data) return <Loading label="Loading results…" />;
 
   return (

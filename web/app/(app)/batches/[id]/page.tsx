@@ -6,7 +6,7 @@ import { Breadcrumbs } from "@/components/app-shell";
 import { BatchProgress } from "@/components/batch-progress";
 import { Overview } from "@/components/results/overview";
 import { BatchChip } from "@/components/status-chip";
-import { Button, ButtonAnchor, ErrorNote, Loading, PageHeader } from "@/components/ui";
+import { Button, ButtonAnchor, ErrorNote, ErrorState, Loading, PageHeader } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { dateTime } from "@/lib/format";
 import { useQuery } from "@/lib/use-query";
@@ -31,7 +31,7 @@ export default function BatchPage() {
     }
   }
 
-  if (batch.error) return <ErrorNote>{batch.error.message}</ErrorNote>;
+  if (batch.error) return <ErrorState error={batch.error} onRetry={batch.reload} />;
   if (!batch.data) return <Loading />;
   const b = batch.data;
   const done = b.status === "DONE";

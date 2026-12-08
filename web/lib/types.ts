@@ -176,3 +176,96 @@ export interface BatchStats {
   review: Record<ReviewStatus, number>;
   histogram: HistogramBin[];
 }
+
+export interface Region {
+  file_a: string;
+  lines_a: [number, number]; // 1-based, inclusive
+  file_b: string;
+  lines_b: [number, number];
+  detector: string; // "winnow", "ast" or "ast+winnow"
+}
+
+export interface SourceFile {
+  path: string;
+  content: string;
+  lang: Language;
+}
+
+export interface Submission {
+  id: number;
+  student_key: string;
+  loc: number;
+  parse_ok: boolean | null;
+  files: SourceFile[];
+}
+
+export interface PairDetail {
+  id: number;
+  batch_id: number;
+  course_name: string;
+  course_code: string;
+  assignment_title: string;
+  a: Submission;
+  b: Submission;
+  scores: PairScores;
+  flagged: boolean;
+  regions: Region[];
+  explanation: string;
+  review_status: ReviewStatus;
+  review_note: string | null;
+  reviewed_by: number | null;
+}
+
+export interface StudentView {
+  submission: Submission;
+  cluster_id: number | null;
+  pairs: PairSummary[];
+}
+
+export interface LevelMetrics {
+  recall: number;
+  average_precision: number;
+}
+
+export interface MethodMetrics {
+  name: string;
+  average_precision: number;
+  precision: number;
+  recall: number;
+  by_level: Record<string, LevelMetrics>;
+}
+
+export interface SampleCheck {
+  caught: number;
+  planted: number;
+  false_positives: string[];
+}
+
+export interface EvalRun {
+  id: number;
+  created_at: string;
+  dataset: {
+    submissions: number;
+    positive_pairs: number;
+    negative_pairs: number;
+    variants_per_level: number;
+    source: string;
+    levels: Record<string, number>;
+  };
+  metrics: {
+    methods: MethodMetrics[];
+    samples: Record<string, { fitted: SampleCheck; previous: SampleCheck }>;
+    candidates: { pairs_checked: number; pairs_possible: number; recall_by_level: Record<string, number> };
+    seconds_per_100_submissions: number;
+  };
+  fusion: {
+    method: string;
+    weight_winnow: number;
+    weight_ast: number;
+    weight_embed: number;
+    bias: number;
+    threshold: number;
+    target_precision: number;
+  };
+  report: string;
+}

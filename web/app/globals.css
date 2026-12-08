@@ -37,6 +37,7 @@ body {
 /* Numbers are always set in the mono face, aligned in columns. */
 .num {
   font-family: var(--font-mono);
+  font-variant-ligatures: none; /* `!=` must never be drawn as ≠ in evidence */
   font-variant-numeric: tabular-nums;
 }
 
@@ -57,5 +58,60 @@ body {
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Matched blocks in Monaco: highlighter-pen yellow, stronger when active. */
+.monaco-editor .match-line {
+  background: color-mix(in srgb, var(--color-highlight) 45%, transparent);
+}
+.monaco-editor .match-line-active {
+  background: color-mix(in srgb, var(--color-highlight) 80%, transparent);
+}
+.monaco-editor .match-gutter {
+  border-left: 3px solid color-mix(in srgb, var(--color-amber) 40%, transparent);
+  margin-left: 2px;
+}
+.monaco-editor .match-gutter-active {
+  border-left-color: var(--color-amber);
+}
+.monaco-editor .match-line,
+.monaco-editor .match-line-active {
+  cursor: pointer;
+}
+
+/* Printable pair report (screen 9). */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  html,
+  body {
+    background: #fff !important;
+    font-size: 11pt;
+  }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .no-print,
+  nav[aria-label="Main"] {
+    display: none !important;
+  }
+  main {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  .report a {
+    text-decoration: none;
+    color: inherit;
+  }
+  .block-keep,
+  .report tr {
+    break-inside: avoid;
+  }
+  .report section {
+    break-inside: auto;
   }
 }

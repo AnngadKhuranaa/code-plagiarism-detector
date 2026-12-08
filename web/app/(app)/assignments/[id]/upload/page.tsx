@@ -3,7 +3,7 @@
 import { useParams, useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Breadcrumbs } from "@/components/app-shell";
-import { Button, Card, ErrorNote, Loading, PageHeader, SectionTitle } from "@/components/ui";
+import { Button, Card, ErrorNote, ErrorState, Loading, PageHeader, SectionTitle } from "@/components/ui";
 import { api, ApiError, uploadBatch } from "@/lib/api";
 import { bytes } from "@/lib/format";
 import { MAX_ZIP_BYTES } from "@/lib/limits";
@@ -57,7 +57,7 @@ export default function UploadPage() {
     }
   }
 
-  if (assignment.error) return <ErrorNote>{assignment.error.message}</ErrorNote>;
+  if (assignment.error) return <ErrorState error={assignment.error} onRetry={assignment.reload} />;
   if (!assignment.data) return <Loading />;
   const a = assignment.data;
 

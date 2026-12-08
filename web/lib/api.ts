@@ -8,8 +8,13 @@ import type {
   Cluster,
   Course,
   CourseDetail,
+  EvalRun,
   PairPage,
+  PairDetail,
   PairQuery,
+  PairSummary,
+  ReviewStatus,
+  StudentView,
   User,
 } from "./types";
 
@@ -76,6 +81,14 @@ function query(params: object): string {
 }
 
 export const api = {
+  pairs: {
+    get: (id: number) => request<PairDetail>("GET", `/pairs/${id}`),
+    review: (id: number, body: { status: ReviewStatus; note: string | null }) =>
+      request<PairSummary>("PATCH", `/pairs/${id}/review`, body),
+  },
+  eval: {
+    latest: () => request<EvalRun>("GET", "/eval/latest"),
+  },
   auth: {
     register: (body: { name: string; email: string; password: string }) =>
       request<User>("POST", "/auth/register", body),
@@ -107,6 +120,8 @@ export const api = {
       request<PairPage>("GET", `/batches/${id}/pairs${query(params)}`),
     clusters: (id: number) => request<Cluster[]>("GET", `/batches/${id}/clusters`),
     stats: (id: number) => request<BatchStats>("GET", `/batches/${id}/stats`),
+    student: (id: number, key: string) =>
+      request<StudentView>("GET", `/batches/${id}/students/${encodeURIComponent(key)}`),
   },
 };
 

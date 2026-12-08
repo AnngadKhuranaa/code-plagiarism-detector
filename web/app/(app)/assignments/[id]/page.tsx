@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Breadcrumbs } from "@/components/app-shell";
 import { BatchChip } from "@/components/status-chip";
 import { StarterCodeEditor } from "@/components/starter-code-editor";
-import { Button, ButtonLink, Card, Empty, ErrorNote, Field, Input, Loading, PageHeader, SectionTitle, Tag } from "@/components/ui";
+import { Button, ButtonLink, Card, Empty, ErrorNote, ErrorState, Field, Input, Loading, PageHeader, SectionTitle, Tag } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { dateTime, LANGUAGE_LABEL } from "@/lib/format";
 import type { Assignment } from "@/lib/types";
@@ -21,7 +21,7 @@ export default function AssignmentPage() {
     () => api.courses.get(assignment.data!.course_id),
   );
 
-  if (assignment.error) return <ErrorNote>{assignment.error.message}</ErrorNote>;
+  if (assignment.error) return <ErrorState error={assignment.error} onRetry={assignment.reload} />;
   if (!assignment.data) return <Loading />;
   const a = assignment.data;
 

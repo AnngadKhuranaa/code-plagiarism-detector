@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Breadcrumbs } from "@/components/app-shell";
 import { StarterCodeEditor } from "@/components/starter-code-editor";
-import { Button, Card, Empty, ErrorNote, Field, Input, Loading, PageHeader, SectionTitle, Select, Tag } from "@/components/ui";
+import { Button, Card, Empty, ErrorNote, ErrorState, Field, Input, Loading, PageHeader, SectionTitle, Select, Tag } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { LANGUAGE_LABEL } from "@/lib/format";
 import type { Language } from "@/lib/types";
@@ -39,7 +39,7 @@ export default function CoursePage() {
     }
   }
 
-  if (course.error) return <ErrorNote>{course.error.message}</ErrorNote>;
+  if (course.error) return <ErrorState error={course.error} onRetry={course.reload} />;
   if (!course.data) return <Loading />;
 
   return (
