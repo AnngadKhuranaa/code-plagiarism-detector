@@ -5,7 +5,7 @@ import logging
 import time
 import uuid
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
@@ -70,6 +70,12 @@ def upload_batch(file: UploadFile, assignment: OwnedAssignment, session: Session
         session.commit()
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, batch.error) from exc
     return batch
+
+
+@router.get("/assignments/{assignment_id}/batches", response_model=list[BatchOut])
+def list_batches(assignment: OwnedAssignment, session: SessionDep) -> Sequence[Batch]:
+    query = select(Batch).where(Batch.assignment_id == assignment.id).order_by(Batch.id.desc())
+    return session.scalars(query).all()
 
 
 @router.get("/batches/{batch_id}", response_model=BatchDetail)

@@ -131,6 +131,7 @@ def test_other_instructors_get_404(new_client: NewClient, make_zip: ZipBuilder) 
         intruder.get(f"/api/assignments/{assignment_id}"),
         intruder.patch(f"/api/assignments/{assignment_id}", json={"title": "mine"}),
         intruder.post(f"/api/assignments/{assignment_id}/batches", files={"file": ("a.zip", b"")}),
+        intruder.get(f"/api/assignments/{assignment_id}/batches"),
         intruder.get(f"/api/batches/{batch_id}"),
         intruder.get(f"/api/batches/{batch_id}/events"),
     ]
@@ -149,6 +150,22 @@ def test_upload_is_stored_and_enqueued(
     assert enqueued == [batch_id]
     stored = list(get_settings().upload_dir.rglob("*.zip"))
     assert [p.read_bytes() for p in stored] == [data]
+
+
+def test_batches_are_listed_newest_first(
+    new_client: NewClient, enqueued: list[int], make_zip: ZipBuilder
+) -> None:
+    client = new_client("a@example.com")
+    _, assignment_id = make_assignment(client)
+    _, other_assignment = make_assignment(client)
+    first = upload(client, assignment_id, make_zip({"a.py": "x = 1"}))
+    second = upload(client, assignment_id, make_zip({"b.py": "y = 2"}))
+    upload(client, other_assignment, make_zip({"c.py": "z = 3"}))
+
+    listed = client.get(f"/api/assignments/{assignment_id}/batches").json()
+
+    assert [b["id"] for b in listed] == [second, first]
+    assert client.get(f"/api/assignments/{other_assignment}/batches").json()[0]["id"] != first
 
 
 def test_upload_rejections(
